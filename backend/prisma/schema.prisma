@@ -1,0 +1,147 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  MASTER
+  GESTOR
+  REPRESENTANTE
+}
+
+enum QuoteStatus {
+  INICIADO
+  PARADO
+  ENVIADO_ANALISE
+  RECUSADO
+  APROVADO
+}
+
+enum AttachmentType {
+  ORCAMENTO_APROVADO
+  COMPROVANTE
+  ARTE_ORCAMENTO
+  ARQUIVO_GERAL
+}
+
+model User {
+  id              String      @id @default(uuid())
+  name            String
+  email           String      @unique
+  passwordHash    String      @map("password_hash")
+  role            UserRole
+  active          Boolean     @default(true)
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  clientsOwned    Client[]
+  quotes          Quote[]     @relation("SellerQuotes")
+  createdQuotes   Quote[]     @relation("CreatedQuotes")
+  statusChanges   QuoteStatusHistory[]
+  attachments     QuoteAttachment[]
+  systemLogs      SystemLog[]
+
+  @@map("users")
+}
+
+model Client {
+  id          String   @id @default(uuid())
+  name        String
+  document    String?
+  email       String?
+  phone       String?
+  address     String?
+  ownerUserId String   @map("owner_user_id")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  ownerUser   User     @relation(fields: [ownerUserId], references: [id])
+  quotes      Quote[]
+
+  @@map("clients")
+}
+
+model Quote {
+  id                String               @id @default(uuid())
+  quoteNumber       String               @unique @map("quote_number")
+  clientId          String               @map("client_id")
+  sellerUserId      String               @map("seller_user_id")
+  createdBy         String               @map("created_by")
+  createdAt         DateTime             @default(now()) @map("created_at")
+  updatedAt         DateTime             @updatedAt @map("updated_at")
+  deliveryLocation  String?              @map("delivery_location")
+  paymentMethod     String?              @map("payment_method")
+  orderNotes        String?              @map("order_notes")
+  deliveryDeadline  DateTime?            @map("delivery_deadline")
+  status            QuoteStatus          @default(INICIADO)
+  statusChangedAt   DateTime             @default(now()) @map("status_changed_at")
+  approvedAt        DateTime?            @map("approved_at")
+  deletedAt         DateTime?            @map("deleted_at")
+  client            Client               @relation(fields: [clientId], references: [id])
+  seller            User                 @relation("SellerQuotes", fields: [sellerUserId], references: [id])
+  creator           User                 @relation("CreatedQuotes", fields: [createdBy], references: [id])
+  attachments       QuoteAttachment[]
+  statusHistory     QuoteStatusHistory[]
+
+  @@index([status, createdAt], map: "idx_quotes_status_created")
+  @@index([sellerUserId, createdAt], map: "idx_quotes_seller_created")
+  @@map("quotes")
+}
+
+model QuoteStatusHistory {
+  id         String     @id @default(uuid())
+  quoteId    String     @map("quote_id")
+  fromStatus QuoteStatus? @map("from_status")
+  toStatus   QuoteStatus  @map("to_status")
+  reason     String?
+  changedBy  String     @map("changed_by")
+  changedAt  DateTime   @default(now()) @map("changed_at")
+  quote      Quote      @relation(fields: [quoteId], references: [id])
+  user       User       @relation(fields: [changedBy], references: [id])
+
+  @@index([quoteId, changedAt], map: "idx_status_history_quote")
+  @@map("quote_status_history")
+}
+
+model QuoteAttachment {
+  id             String         @id @default(uuid())
+  quoteId        String         @map("quote_id")
+  attachmentType AttachmentType @map("attachment_type")
+  fileName       String         @map("file_name")
+  mimeType       String         @map("mime_type")
+  sizeBytes      BigInt         @map("size_bytes")
+  storagePath    String         @map("storage_path")
+  uploadedBy     String         @map("uploaded_by")
+  uploadedAt     DateTime       @default(now()) @map("uploaded_at")
+  isActive       Boolean        @default(true) @map("is_active")
+  quote          Quote          @relation(fields: [quoteId], references: [id])
+  user           User           @relation(fields: [uploadedBy], references: [id])
+
+  @@index([quoteId, attachmentType], map: "idx_attachments_quote_type")
+  @@map("quote_attachments")
+}
+
+model SystemLog {
+  id          String   @id @default(uuid())
+  eventType   String   @map("event_type")
+  entity      String
+  entityId    String?  @map("entity_id")
+  description String
+  beforeData  Json?    @map("before_data")
+  afterData   Json?    @map("after_data")
+  actorUserId String   @map("actor_user_id")
+  ipAddress   String?  @map("ip_address")
+  createdAt   DateTime @default(now()) @map("created_at")
+  actor       User     @relation(fields: [actorUserId], references: [id])
+
+  @@index([entity, entityId, createdAt], map: "idx_system_logs_entity")
+  @@map("system_logs")
+}
