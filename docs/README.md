@@ -8,6 +8,10 @@ Este diretorio consolida a implementacao documental do escopo aprovado.
 - `02-modelo-dados-e-validacoes.md`: entidades, relacionamentos, status e regras de validacao.
 - `03-backlog-mvp-90-dias.md`: backlog priorizado, criterios de aceite e cronograma de entrega.
 - `04-arquitetura-deploy-seguranca.md`: arquitetura de deploy, seguranca, backup e organizacao de arquivos.
+- `documentacao/01-deploy-producao-vps-hostinger.md`: guia de deploy em producao (PM2, Nginx, CORS, TLS).
+- `documentacao/02-scp-e-estrutura-backend.md`: fluxo de publicacao manual via SCP.
+- `documentacao/03-changelog.md`: historico de mudancas operacionais.
+- `documentacao/04-handoff-operacional.md`: continuidade entre computadores.
 
 ## Ordem de uso recomendada
 
@@ -15,3 +19,4 @@ Este diretorio consolida a implementacao documental do escopo aprovado.
 2. Confirmar regras de negocio no `02-modelo-dados-e-validacoes.md`.
 3. Planejar execucao em sprints no `03-backlog-mvp-90-dias.md`.
 4. Preparar infraestrutura com `04-arquitetura-deploy-seguranca.md`.
+5. Operar deploy e continuidade em `documentacao/`.
