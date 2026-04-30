@@ -1,0 +1,2 @@
+https://meu-site.example.com
+https://api.example.com
