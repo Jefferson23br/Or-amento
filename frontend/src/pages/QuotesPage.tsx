@@ -308,8 +308,8 @@ export function QuotesPage(props: Props) {
               <form id="quote-workspace-form" className="quote-workspace__form" onSubmit={(e) => void handleWorkspaceSubmit(e)}>
                 <div className="quote-panel" style={{ marginBottom: "16px" }}>
                   <h3>Dados do orcamento</h3>
-                  <div className="grid">
-                    <label>
+                  <div className="quote-form-grid">
+                    <label className="quote-form-field">
                       N. orcamento
                       <input
                         value={editingMode ? props.editingQuoteNumber : props.quoteNumber}
@@ -318,19 +318,17 @@ export function QuotesPage(props: Props) {
                             ? props.onEditingQuoteNumberChange(e.target.value)
                             : props.onQuoteNumberChange(e.target.value)
                         }
-                        required
                       />
                     </label>
-                    <label>
+                    <label className="quote-form-field">
                       Data da emissao
                       <input type="text" value={emissionDateStr} readOnly disabled className="input-readonly" />
                     </label>
-                    <label>
+                    <label className="quote-form-field">
                       Cliente
                       <select
                         value={props.quoteClientId}
                         onChange={(e) => props.onQuoteClientIdChange(e.target.value)}
-                        required
                         disabled={editingMode}
                       >
                         <option value="">Selecione</option>
@@ -341,7 +339,7 @@ export function QuotesPage(props: Props) {
                         ))}
                       </select>
                     </label>
-                    <label>
+                    <label className="quote-form-field">
                       Local de entrega
                       <input
                         value={editingMode ? props.editingQuoteDeliveryLocation : props.quoteDeliveryLocation}
@@ -350,10 +348,9 @@ export function QuotesPage(props: Props) {
                             ? props.onEditingQuoteDeliveryLocationChange(e.target.value)
                             : props.onQuoteDeliveryLocationChange(e.target.value)
                         }
-                        required
                       />
                     </label>
-                    <label>
+                    <label className="quote-form-field">
                       Forma de pagamento
                       <input
                         value={editingMode ? props.editingQuotePaymentMethod : props.quotePaymentMethod}
@@ -362,11 +359,10 @@ export function QuotesPage(props: Props) {
                             ? props.onEditingQuotePaymentMethodChange(e.target.value)
                             : props.onQuotePaymentMethodChange(e.target.value)
                         }
-                        required
                       />
                     </label>
                     {isRepresentante ? (
-                      <div>
+                      <div className="quote-form-field quote-form-field--stack">
                         <label>
                           Prazo de entrega
                           <input
@@ -384,12 +380,12 @@ export function QuotesPage(props: Props) {
                             className="input-readonly"
                           />
                         </label>
-                        <p className="text-muted" style={{ margin: "6px 0 0", fontSize: "13px" }}>
+                        <p className="text-muted quote-form-field__hint">
                           Representante nao preenche prazo. Gestor/Master definem antes de enviar em analise.
                         </p>
                       </div>
                     ) : (
-                      <label>
+                      <label className="quote-form-field">
                         Prazo de entrega
                         <input
                           value={editingMode ? props.editingQuoteDeliveryDeadline : props.quoteDeliveryDeadline}
@@ -402,7 +398,7 @@ export function QuotesPage(props: Props) {
                         />
                       </label>
                     )}
-                    <label style={{ gridColumn: "1 / -1" }}>
+                    <label className="quote-form-field quote-form-field--full">
                       Observacoes (opcional)
                       <textarea
                         rows={3}

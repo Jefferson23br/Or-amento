@@ -1423,6 +1423,52 @@ button.ghost:disabled {
   margin-top: 4px;
 }
 
+/* Formulario orcamento — grelha alinhada (painel criar/editar) */
+.quote-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .quote-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quote-form-field {
+  margin: 0;
+  min-width: 0;
+}
+
+.quote-form-field > label {
+  margin: 0;
+}
+
+.quote-form-field input:not([type="checkbox"]),
+.quote-form-field select,
+.quote-form-field textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.quote-form-field--full {
+  grid-column: 1 / -1;
+}
+
+.quote-form-field--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quote-form-field__hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 /* —— Página de login —— */
 .auth-page {
   position: relative;

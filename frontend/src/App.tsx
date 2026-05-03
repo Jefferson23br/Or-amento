@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { API_URL, TOKEN_KEY, authHeaders, authHeadersBearer, fetchQuoteAttachmentUpload } from "./lib/api";
 import { AppLayout } from "./layout/AppLayout";
 import { ClientsPage } from "./pages/ClientsPage";
@@ -12,7 +12,29 @@ import { ErrorDialog } from "./components/ErrorDialog";
 import type { AttachmentType, Client, Quote, QuoteAttachment, UserInfo } from "./types";
 import { ATTACHMENT_SLOTS, type DraftFilesByType } from "./types";
 
+/** Campos comerciais obrigatórios (observações são opcionais). */
+function validateQuoteComercialCore(q: {
+  quoteNumber?: string;
+  clientId?: string;
+  deliveryLocation?: string;
+  paymentMethod?: string;
+}): string | null {
+  if (!q.quoteNumber?.trim()) return "Preencha o N. do orcamento.";
+  if (!q.clientId?.trim()) return "Selecione o cliente.";
+  if (!q.deliveryLocation?.trim()) return "Preencha o local de entrega.";
+  if (!q.paymentMethod?.trim()) return "Preencha a forma de pagamento.";
+  return null;
+}
+
+function hasArteAndOrcamentoAprovadoAnexos(list: QuoteAttachment[]): boolean {
+  return (
+    list.some((a) => a.attachmentType === "ARTE_ORCAMENTO") &&
+    list.some((a) => a.attachmentType === "ORCAMENTO_APROVADO")
+  );
+}
+
 function App() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState("jeffersonlima@jeffersonlima.net.br");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState(localStorage.getItem(TOKEN_KEY) ?? "");
@@ -96,7 +118,8 @@ function App() {
       setToken(data.token);
       localStorage.setItem(TOKEN_KEY, data.token);
       setUser(data.user);
-      setMessage(`Login efetuado como ${data.user.role}.`);
+      setMessage("");
+      navigate("/dashboard", { replace: true });
     } catch {
       setMessage("Erro de conexão com a API.");
     }
@@ -235,18 +258,28 @@ function App() {
 
   async function createQuote(event: FormEvent) {
     event.preventDefault();
+    const missing = validateQuoteComercialCore({
+      quoteNumber,
+      clientId: quoteClientId,
+      deliveryLocation: quoteDeliveryLocation,
+      paymentMethod: quotePaymentMethod,
+    });
+    if (missing) {
+      setErrorModal(missing);
+      return;
+    }
     setQuoteWorkspaceBusy(true);
     try {
       const comercial = {
-        deliveryLocation: quoteDeliveryLocation || undefined,
-        paymentMethod: quotePaymentMethod || undefined,
-        orderNotes: quoteOrderNotes || undefined,
+        deliveryLocation: quoteDeliveryLocation.trim(),
+        paymentMethod: quotePaymentMethod.trim(),
+        orderNotes: quoteOrderNotes?.trim() ? quoteOrderNotes.trim() : undefined,
       };
       const response = await fetch(`${API_URL}/quotes`, {
         method: "POST",
         headers,
         body: JSON.stringify({
-          quoteNumber,
+          quoteNumber: quoteNumber.trim(),
           clientId: quoteClientId,
           ...comercial,
           ...(user?.role === "REPRESENTANTE"
@@ -360,6 +393,17 @@ function App() {
     const quoteId = editingQuoteId;
     if (!quoteId) return false;
 
+    const missing = validateQuoteComercialCore({
+      quoteNumber: editingQuoteNumber,
+      clientId: quoteClientId,
+      deliveryLocation: editingQuoteDeliveryLocation,
+      paymentMethod: editingQuotePaymentMethod,
+    });
+    if (missing) {
+      setErrorModal(missing);
+      return false;
+    }
+
     setQuoteWorkspaceBusy(true);
     try {
       const baseline = quoteEditBaseline;
@@ -378,15 +422,15 @@ function App() {
       }
 
       const comercial = {
-        deliveryLocation: editingQuoteDeliveryLocation || undefined,
-        paymentMethod: editingQuotePaymentMethod || undefined,
-        orderNotes: editingQuoteOrderNotes || undefined,
+        deliveryLocation: editingQuoteDeliveryLocation.trim(),
+        paymentMethod: editingQuotePaymentMethod.trim(),
+        orderNotes: editingQuoteOrderNotes?.trim() ? editingQuoteOrderNotes.trim() : undefined,
       };
       const response = await fetch(`${API_URL}/quotes/${quoteId}`, {
         method: "PUT",
         headers,
         body: JSON.stringify({
-          quoteNumber: editingQuoteNumber,
+          quoteNumber: editingQuoteNumber.trim(),
           ...comercial,
           ...(user?.role === "REPRESENTANTE"
             ? {}
@@ -412,6 +456,34 @@ function App() {
   }
 
   async function sendAnalysis(quote: Quote) {
+    const missing = validateQuoteComercialCore({
+      quoteNumber: quote.quoteNumber,
+      clientId: quote.clientId,
+      deliveryLocation: quote.deliveryLocation,
+      paymentMethod: quote.paymentMethod,
+    });
+    if (missing) {
+      setErrorModal(`${missing} Edite o orcamento antes de enviar.`);
+      return;
+    }
+    const attRes = await fetch(`${API_URL}/quotes/${quote.id}/attachments`, { headers });
+    if (!attRes.ok) {
+      setErrorModal(await readApiError(attRes, "Nao foi possivel verificar anexos."));
+      return;
+    }
+    let attList: QuoteAttachment[];
+    try {
+      attList = (await attRes.json()) as QuoteAttachment[];
+    } catch {
+      setErrorModal("Resposta invalida ao listar anexos.");
+      return;
+    }
+    if (!hasArteAndOrcamentoAprovadoAnexos(attList)) {
+      setErrorModal(
+        "Para enviar em analise e obrigatorio ter no servidor: anexo «Arte do orcamento» e anexo «Orcamento aprovado».",
+      );
+      return;
+    }
     const response = await fetch(`${API_URL}/quotes/${quote.id}/send-analysis`, {
       method: "POST",
       headers: headersBearer,
@@ -554,6 +626,39 @@ function App() {
 
   async function sendAnalysisById(quoteId: string) {
     if (!quoteId) return;
+    const quote = quotes.find((q) => q.id === quoteId);
+    if (!quote) {
+      setErrorModal("Orcamento nao encontrado na lista. Aplique filtros ou atualize a pagina.");
+      return;
+    }
+    const missing = validateQuoteComercialCore({
+      quoteNumber: quote.quoteNumber,
+      clientId: quote.clientId,
+      deliveryLocation: quote.deliveryLocation,
+      paymentMethod: quote.paymentMethod,
+    });
+    if (missing) {
+      setErrorModal(`${missing} Corrija os dados e guarde antes de enviar.`);
+      return;
+    }
+    const attRes = await fetch(`${API_URL}/quotes/${quoteId}/attachments`, { headers });
+    if (!attRes.ok) {
+      setErrorModal(await readApiError(attRes, "Nao foi possivel verificar anexos."));
+      return;
+    }
+    let attList: QuoteAttachment[];
+    try {
+      attList = (await attRes.json()) as QuoteAttachment[];
+    } catch {
+      setErrorModal("Resposta invalida ao listar anexos.");
+      return;
+    }
+    if (!hasArteAndOrcamentoAprovadoAnexos(attList)) {
+      setErrorModal(
+        "Para enviar em analise e obrigatorio ter no servidor: anexo «Arte do orcamento» e anexo «Orcamento aprovado».",
+      );
+      return;
+    }
     const response = await fetch(`${API_URL}/quotes/${quoteId}/send-analysis`, {
       method: "POST",
       headers: headersBearer,
