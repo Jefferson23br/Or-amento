@@ -11,7 +11,8 @@ Este diretorio consolida a implementacao documental do escopo aprovado.
 - `documentacao/01-deploy-producao-vps-hostinger.md`: guia de deploy em producao (PM2, Nginx, CORS, TLS).
 - `documentacao/02-scp-e-estrutura-backend.md`: fluxo de publicacao manual via SCP.
 - `documentacao/03-changelog.md`: historico de mudancas operacionais.
-- `documentacao/04-handoff-operacional.md`: continuidade entre computadores.
+- `documentacao/04-handoff-operacional.md`: continuidade entre computadores (checkpoint operacional).
+- `documentacao/07-handoff-desenvolvimento-e-historico.md`: **handoff técnico completo** (pastas, alterações, fluxo entre máquinas, checklist).
 
 ## Ordem de uso recomendada
 
