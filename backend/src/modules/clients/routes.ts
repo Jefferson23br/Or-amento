@@ -120,8 +120,8 @@ export async function clientRoutes(app: FastifyInstance) {
         throw app.httpErrors.notFound("Cliente nao encontrado.");
       }
 
-      if (user.role === UserRole.REPRESENTANTE && current.ownerUserId !== user.sub) {
-        throw app.httpErrors.forbidden("Sem permissao para excluir este cliente.");
+      if (user.role !== UserRole.GESTOR && user.role !== UserRole.MASTER) {
+        throw app.httpErrors.forbidden("Apenas Gestor ou Master podem excluir clientes.");
       }
 
       const deleted = await prisma.client.update({
