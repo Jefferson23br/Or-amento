@@ -7,6 +7,7 @@ exports.buildApp = buildApp;
 const fastify_1 = __importDefault(require("fastify"));
 const cors_1 = __importDefault(require("@fastify/cors"));
 const jwt_1 = __importDefault(require("@fastify/jwt"));
+const multipart_1 = __importDefault(require("@fastify/multipart"));
 const sensible_1 = __importDefault(require("@fastify/sensible"));
 const env_1 = require("./config/env");
 const auth_1 = require("./plugins/auth");
@@ -15,7 +16,7 @@ const routes_2 = require("./modules/auth/routes");
 const routes_3 = require("./modules/clients/routes");
 const routes_4 = require("./modules/quotes/routes");
 const routes_5 = require("./modules/users/routes");
-function buildApp() {
+async function buildApp() {
     const app = (0, fastify_1.default)({
         logger: true,
     });
@@ -29,7 +30,7 @@ function buildApp() {
         "http://localhost:5173",
         "http://127.0.0.1:5173",
     ]);
-    app.register(cors_1.default, {
+    await app.register(cors_1.default, {
         origin: (origin, callback) => {
             if (!origin || allowedOrigins.has(origin)) {
                 callback(null, true);
@@ -41,15 +42,19 @@ function buildApp() {
         allowedHeaders: ["Content-Type", "Authorization"],
         credentials: true,
     });
-    app.register(jwt_1.default, {
+    await app.register(jwt_1.default, {
         secret: env_1.env.JWT_SECRET,
     });
-    app.register(sensible_1.default);
-    app.register(auth_1.authPlugin);
-    app.register(routes_1.systemRoutes, { prefix: "/system" });
-    app.register(routes_2.authRoutes, { prefix: "/auth" });
-    app.register(routes_5.userRoutes, { prefix: "/users" });
-    app.register(routes_3.clientRoutes, { prefix: "/clients" });
-    app.register(routes_4.quoteRoutes, { prefix: "/quotes" });
+    await app.register(sensible_1.default);
+    await app.register(multipart_1.default, {
+        limits: { fileSize: 25 * 1024 * 1024 },
+        throwFileSizeLimit: true,
+    });
+    await app.register(auth_1.authPlugin);
+    await app.register(routes_1.systemRoutes, { prefix: "/system" });
+    await app.register(routes_2.authRoutes, { prefix: "/auth" });
+    await app.register(routes_5.userRoutes, { prefix: "/users" });
+    await app.register(routes_3.clientRoutes, { prefix: "/clients" });
+    await app.register(routes_4.quoteRoutes, { prefix: "/quotes" });
     return app;
 }
