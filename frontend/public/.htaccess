@@ -1,0 +1,10 @@
+# Hostinger / Apache / LiteSpeed — SPA React (Vite).
+# Garante que rotas como /orcamentos abrem a app em vez de 404 do servidor.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>
