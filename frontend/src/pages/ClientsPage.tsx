@@ -1,7 +1,8 @@
 import type { FormEvent } from "react";
-import type { Client } from "../types";
+import type { Client, UserInfo } from "../types";
 
 type Props = {
+  currentUserRole?: UserInfo["role"];
   clients: Client[];
   clientName: string;
   clientEmail: string;
@@ -25,17 +26,32 @@ type Props = {
   deleteClient: (client: Client) => Promise<void>;
 };
 
+function clientMatchesQuery(client: Client, q: string): boolean {
+  const n = q.trim().toLowerCase();
+  if (!n) return true;
+  const hay = [client.name, client.document, client.email, client.phone]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(n);
+}
+
 export function ClientsPage(props: Props) {
+  const canDeleteClients =
+    props.currentUserRole === "GESTOR" || props.currentUserRole === "MASTER";
+  const filteredClients = props.clients.filter((c) => clientMatchesQuery(c, props.clientSearch));
+  const total = props.clients.length;
+
   return (
     <>
       <section className="card">
         <h2>Filtro de clientes</h2>
         <label>
-          Pesquisar por nome
+          Pesquisar
           <input
             value={props.clientSearch}
             onChange={(e) => props.setClientSearch(e.target.value)}
-            placeholder="Digite o nome do cliente"
+            placeholder="Nome, documento, e-mail ou telefone"
           />
         </label>
       </section>
@@ -58,9 +74,12 @@ export function ClientsPage(props: Props) {
         </form>
       </section>
       <section className="card">
-        <h2>Clientes ({props.clients.length})</h2>
+        <h2>
+          Clientes ({filteredClients.length}
+          {props.clientSearch.trim() && total !== filteredClients.length ? ` de ${total}` : ""})
+        </h2>
         <ul className="list">
-          {props.clients.map((client) => (
+          {filteredClients.map((client) => (
             <li key={client.id}>
               {props.editingClientId === client.id ? (
                 <form className="row-wrap" onSubmit={props.saveEdit}>
@@ -82,9 +101,11 @@ export function ClientsPage(props: Props) {
                     <button onClick={() => props.beginEdit(client)} type="button">
                       Editar
                     </button>
-                    <button className="danger" onClick={() => void props.deleteClient(client)} type="button">
-                      Excluir
-                    </button>
+                    {canDeleteClients ? (
+                      <button className="danger" onClick={() => void props.deleteClient(client)} type="button">
+                        Excluir
+                      </button>
+                    ) : null}
                   </div>
                 </>
               )}
