@@ -627,8 +627,8 @@ function App() {
           onEmailChange={setEmail}
           onPasswordChange={setPassword}
           onSubmit={handleLogin}
+          message={message}
         />
-        {message ? <p className="message">{message}</p> : null}
       </>
     );
   }
