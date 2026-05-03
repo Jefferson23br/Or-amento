@@ -1,5 +1,7 @@
 # Handoff Operacional
 
+> Para **histórico técnico, estrutura de pastas e alterações recentes** no código, ver também `07-handoff-desenvolvimento-e-historico.md`.
+
 ## Objetivo
 
 Garantir continuidade do projeto entre dois computadores usando Cursor, sem depender de sincronizacao por GitHub.

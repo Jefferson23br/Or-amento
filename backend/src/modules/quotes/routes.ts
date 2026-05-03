@@ -1,7 +1,35 @@
-import { AttachmentType, QuoteStatus, UserRole } from "@prisma/client";
-import { FastifyInstance } from "fastify";
+import { AttachmentType, QuoteStatus, UserRole, type QuoteAttachment } from "@prisma/client";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { randomUUID } from "crypto";
+import { createReadStream } from "fs";
+import { access, constants } from "fs/promises";
 import { z } from "zod";
+import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
+import { resolveUploadFilePath, saveMultipartToQuoteDir } from "../../lib/save-upload";
+
+function attachmentDownloadUrl(quoteId: string, attachmentId: string): string {
+  return `${env.API_BASE_URL.replace(/\/$/, "")}/quotes/${quoteId}/attachments/${attachmentId}/file`;
+}
+
+/** JSON nao suporta BigInt — nao usar spread do row Prisma (pode manter BigInt no grafo interno). */
+function quoteAttachmentToJson(row: QuoteAttachment) {
+  const fileUrl = row.fileUrl ?? attachmentDownloadUrl(row.quoteId, row.id);
+  const sz = row.sizeBytes;
+  return {
+    id: row.id,
+    quoteId: row.quoteId,
+    attachmentType: row.attachmentType,
+    fileName: row.fileName,
+    mimeType: row.mimeType,
+    sizeBytes: typeof sz === "bigint" ? sz.toString() : String(sz),
+    storagePath: row.storagePath,
+    fileUrl,
+    uploadedBy: row.uploadedBy,
+    uploadedAt: row.uploadedAt.toISOString(),
+    isActive: row.isActive,
+  };
+}
 
 const createQuoteSchema = z.object({
   quoteNumber: z.string().min(3),
@@ -27,14 +55,34 @@ function canManageQuote(role: UserRole, sellerUserId: string, currentUserId: str
   return sellerUserId === currentUserId;
 }
 
-async function ensureAnalysisRequirements(quoteId: string, app: FastifyInstance) {
+function prazoPreenchido(body: { deliveryDeadline?: string | null }): boolean {
+  return Boolean(body.deliveryDeadline);
+}
+
+function isImageOrPdfMime(mime: string): boolean {
+  const m = (mime || "").toLowerCase();
+  return m.startsWith("image/") || m === "application/pdf";
+}
+
+async function ensureAnalysisRequirements(
+  quoteId: string,
+  app: FastifyInstance,
+  userRole: UserRole,
+) {
   const quote = await prisma.quote.findUnique({ where: { id: quoteId } });
   if (!quote) {
     throw app.httpErrors.notFound("Orcamento nao encontrado.");
   }
 
-  if (!quote.quoteNumber || !quote.clientId || !quote.deliveryLocation || !quote.paymentMethod || !quote.orderNotes) {
-    throw app.httpErrors.badRequest("Campos obrigatorios para envio de analise nao preenchidos.");
+  if (
+    !quote.quoteNumber?.trim() ||
+    !quote.clientId ||
+    !quote.deliveryLocation?.trim() ||
+    !quote.paymentMethod?.trim()
+  ) {
+    throw app.httpErrors.badRequest(
+      "Preencha numero do orcamento, cliente, local de entrega e forma de pagamento.",
+    );
   }
 
   const approvedBudget = await prisma.quoteAttachment.findFirst({
@@ -54,14 +102,134 @@ async function ensureAnalysisRequirements(quoteId: string, app: FastifyInstance)
   });
 
   if (!arte) {
-    throw app.httpErrors.badRequest("Anexo ARTE_ORCAMENTO e obrigatorio para envio.");
+    throw app.httpErrors.badRequest("Anexo de Arte do Orcamento e obrigatorio para envio.");
   }
   if (!approvedBudget) {
-    throw app.httpErrors.badRequest("Anexo ORCAMENTO_APROVADO e obrigatorio para envio.");
+    throw app.httpErrors.badRequest("Anexo de Orcamento Aprovado e obrigatorio para envio.");
+  }
+
+  /** Representante nao define prazo; Gestor/Master precisam de prazo antes de enviar em analise. */
+  if (userRole === UserRole.MASTER || userRole === UserRole.GESTOR) {
+    if (!quote.deliveryDeadline) {
+      throw app.httpErrors.badRequest(
+        "Prazo de entrega e obrigatorio para enviar em analise (Gestor ou Master).",
+      );
+    }
   }
 }
 
+/** Upload multipart canónico (rota curta). Alias: POST /:id/attachments/upload */
+export async function postQuoteMultipartUpload(
+  app: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<void> {
+  const params = z.object({ id: z.string().uuid() }).parse(request.params);
+  const user = request.authUser!;
+
+  const current = await prisma.quote.findUnique({ where: { id: params.id } });
+  if (!current || current.deletedAt) {
+    throw app.httpErrors.badRequest(
+      "Orcamento nao encontrado ou removido. Atualize a lista ou confirme o ID.",
+    );
+  }
+  if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+    throw app.httpErrors.forbidden("Sem permissao para anexar arquivo.");
+  }
+
+  if (
+    user.role === UserRole.REPRESENTANTE &&
+    current.status === QuoteStatus.ENVIADO_ANALISE
+  ) {
+    throw app.httpErrors.forbidden(
+      "Representante nao pode adicionar anexos enquanto o orcamento esta em analise.",
+    );
+  }
+
+  let attachmentTypeRaw: string | undefined;
+  let saved: {
+    relativePath: string;
+    fileName: string;
+    mimeType: string;
+    sizeBytes: bigint;
+  } | null = null;
+
+  /**
+   * Busboy/@fastify/multipart: o stream do ultimo part (file) tem de ser consumido antes do
+   * iterador `parts()` terminar; guardar `file` e sair do loop deixa o POST pendente no browser.
+   */
+  try {
+    for await (const part of request.parts()) {
+      if (part.type === "file" && part.fieldname === "file") {
+        if (!attachmentTypeRaw) {
+          await part.toBuffer();
+          throw app.httpErrors.badRequest(
+            "Envie o campo attachmentType antes do campo file no multipart.",
+          );
+        }
+        if (saved) {
+          await part.toBuffer();
+          continue;
+        }
+        const mime = part.mimetype || "application/octet-stream";
+        if (!isImageOrPdfMime(mime)) {
+          await part.toBuffer();
+          throw app.httpErrors.badRequest("Apenas imagens ou arquivos PDF sao permitidos.");
+        }
+        saved = await saveMultipartToQuoteDir(params.id, part);
+      } else if (part.type === "file") {
+        await part.toBuffer();
+      } else if (part.fieldname === "attachmentType" && "value" in part) {
+        attachmentTypeRaw = String(part.value);
+      }
+    }
+  } catch (e: unknown) {
+    const sc = (e as { statusCode?: number })?.statusCode;
+    if (typeof sc === "number" && sc >= 400 && sc < 600) {
+      throw e;
+    }
+    throw app.httpErrors.badRequest(
+      `Upload invalido ou arquivo excede ${env.MAX_UPLOAD_MB} MB (alinhe Nginx e Cloudflare).`,
+    );
+  }
+
+  if (!saved) {
+    throw app.httpErrors.badRequest("Envie um arquivo no campo file.");
+  }
+
+  const attachmentType = z.nativeEnum(AttachmentType).parse(attachmentTypeRaw);
+  const attachmentId = randomUUID();
+  const fileUrl = attachmentDownloadUrl(params.id, attachmentId);
+
+  const attachment = await prisma.quoteAttachment.create({
+    data: {
+      id: attachmentId,
+      quoteId: params.id,
+      attachmentType,
+      fileName: saved.fileName,
+      mimeType: saved.mimeType,
+      sizeBytes: saved.sizeBytes,
+      storagePath: saved.relativePath,
+      fileUrl,
+      uploadedBy: user.sub,
+    },
+  });
+
+  await reply.code(201).send(quoteAttachmentToJson(attachment));
+}
+
 export async function quoteRoutes(app: FastifyInstance) {
+  app.get("/:id/upload", { preHandler: [app.authenticate] }, async () => ({
+    ok: true,
+    post: "multipart/form-data",
+    fields: ["attachmentType (antes do file)", "file"],
+    paths: ["POST /quotes/:id/upload (canonico)", "POST /quotes/:id/attachments/upload (legado)"],
+  }));
+
+  app.post("/:id/upload", { preHandler: [app.authenticate] }, async (request, reply) =>
+    postQuoteMultipartUpload(app, request, reply),
+  );
+
   app.get("/", { preHandler: [app.authenticate] }, async (request) => {
     const user = request.authUser!;
     const query = z
@@ -111,10 +279,26 @@ export async function quoteRoutes(app: FastifyInstance) {
             deliveryDeadline: deliveryDeadlineFilter,
           };
 
-    return prisma.quote.findMany({
+    const rows = await prisma.quote.findMany({
       where,
-      include: { client: true, seller: { select: { id: true, name: true } } },
+      include: {
+        client: true,
+        seller: { select: { id: true, name: true } },
+        statusHistory: {
+          where: { toStatus: QuoteStatus.RECUSADO },
+          orderBy: { changedAt: "desc" },
+          take: 1,
+          select: { reason: true },
+        },
+      },
       orderBy: { createdAt: "desc" },
+    });
+
+    return rows.map((row) => {
+      const { statusHistory, ...quote } = row;
+      const rejectionReason =
+        row.status === QuoteStatus.RECUSADO ? (statusHistory[0]?.reason ?? null) : null;
+      return { ...quote, rejectionReason };
     });
   });
 
@@ -127,16 +311,27 @@ export async function quoteRoutes(app: FastifyInstance) {
       throw app.httpErrors.forbidden("Representante so pode criar orcamento proprio.");
     }
 
+    if (user.role === UserRole.REPRESENTANTE && prazoPreenchido(body)) {
+      throw app.httpErrors.forbidden(
+        "Representante nao pode informar prazo de entrega. Apenas Gestor ou Master.",
+      );
+    }
+
     const quote = await prisma.quote.create({
       data: {
         quoteNumber: body.quoteNumber,
         clientId: body.clientId,
         sellerUserId,
         createdBy: user.sub,
-        deliveryLocation: body.deliveryLocation,
-        paymentMethod: body.paymentMethod,
-        orderNotes: body.orderNotes,
-        deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : null,
+        deliveryLocation: body.deliveryLocation ?? null,
+        paymentMethod: body.paymentMethod ?? null,
+        orderNotes: body.orderNotes ?? null,
+        deliveryDeadline:
+          user.role === UserRole.REPRESENTANTE
+            ? null
+            : body.deliveryDeadline
+              ? new Date(body.deliveryDeadline)
+              : null,
       },
     });
 
@@ -163,6 +358,11 @@ export async function quoteRoutes(app: FastifyInstance) {
     }
 
     if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+      if (user.role === UserRole.REPRESENTANTE) {
+        throw app.httpErrors.forbidden(
+          "Este orcamento pertence a outro representante e nao pode ser editado por este usuario.",
+        );
+      }
       throw app.httpErrors.forbidden("Sem permissao para editar este orcamento.");
     }
 
@@ -174,15 +374,31 @@ export async function quoteRoutes(app: FastifyInstance) {
       throw app.httpErrors.forbidden("Orcamento aprovado so pode ser editado por Gestor ou Master.");
     }
 
+    if (
+      user.role === UserRole.REPRESENTANTE &&
+      current.status === QuoteStatus.ENVIADO_ANALISE
+    ) {
+      throw app.httpErrors.forbidden(
+        "Representante nao pode editar orcamento enviado para analise. Edicao liberada apenas se o gestor recusar.",
+      );
+    }
+
+    if (user.role === UserRole.REPRESENTANTE && body.deliveryDeadline !== undefined) {
+      throw app.httpErrors.forbidden("Representante nao pode alterar prazo de entrega.");
+    }
+
+    const data: Record<string, unknown> = {};
+    if (body.quoteNumber !== undefined) data.quoteNumber = body.quoteNumber;
+    if (body.deliveryLocation !== undefined) data.deliveryLocation = body.deliveryLocation;
+    if (body.paymentMethod !== undefined) data.paymentMethod = body.paymentMethod;
+    if (body.orderNotes !== undefined) data.orderNotes = body.orderNotes;
+    if (user.role !== UserRole.REPRESENTANTE && body.deliveryDeadline !== undefined) {
+      data.deliveryDeadline = body.deliveryDeadline ? new Date(body.deliveryDeadline) : null;
+    }
+
     return prisma.quote.update({
       where: { id: params.id },
-      data: {
-        quoteNumber: body.quoteNumber,
-        deliveryLocation: body.deliveryLocation,
-        paymentMethod: body.paymentMethod,
-        orderNotes: body.orderNotes,
-        deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : undefined,
-      },
+      data,
     });
   });
 
@@ -194,11 +410,8 @@ export async function quoteRoutes(app: FastifyInstance) {
     if (!current || current.deletedAt) {
       throw app.httpErrors.notFound("Orcamento nao encontrado.");
     }
-    if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
-      throw app.httpErrors.forbidden("Sem permissao para excluir este orcamento.");
-    }
-    if (current.status === QuoteStatus.APROVADO && user.role !== UserRole.MASTER) {
-      throw app.httpErrors.forbidden("Orcamento aprovado so pode ser excluido por Master.");
+    if (user.role !== UserRole.GESTOR && user.role !== UserRole.MASTER) {
+      throw app.httpErrors.forbidden("Apenas Gestor ou Master podem excluir orcamentos.");
     }
 
     await prisma.quote.update({
@@ -224,7 +437,7 @@ export async function quoteRoutes(app: FastifyInstance) {
       throw app.httpErrors.badRequest("Orcamento aprovado nao pode voltar para analise.");
     }
 
-    await ensureAnalysisRequirements(params.id, app);
+    await ensureAnalysisRequirements(params.id, app, user.role);
 
     const updated = await prisma.quote.update({
       where: { id: params.id },
@@ -269,6 +482,9 @@ export async function quoteRoutes(app: FastifyInstance) {
     }
 
     if (body.status === QuoteStatus.APROVADO) {
+      if (!current.deliveryDeadline) {
+        throw app.httpErrors.badRequest("Defina o prazo de entrega antes de aprovar o orcamento.");
+      }
       const approvedAttachment = await prisma.quoteAttachment.findFirst({
         where: {
           quoteId: params.id,
@@ -304,6 +520,45 @@ export async function quoteRoutes(app: FastifyInstance) {
     return updated;
   });
 
+  app.get(
+    "/:id/attachments/:attachmentId/file",
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z
+        .object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
+        .parse(request.params);
+      const user = request.authUser!;
+      const current = await prisma.quote.findUnique({ where: { id: params.id } });
+      if (!current || current.deletedAt) {
+        throw app.httpErrors.notFound("Orcamento nao encontrado.");
+      }
+      if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+        throw app.httpErrors.forbidden("Sem permissao para baixar este anexo.");
+      }
+      const row = await prisma.quoteAttachment.findFirst({
+        where: { id: params.attachmentId, quoteId: params.id, isActive: true },
+      });
+      if (!row) {
+        throw app.httpErrors.notFound("Anexo nao encontrado.");
+      }
+      let absPath: string;
+      try {
+        absPath = resolveUploadFilePath(row.storagePath);
+      } catch {
+        throw app.httpErrors.badRequest("Caminho de armazenamento invalido.");
+      }
+      await access(absPath, constants.R_OK).catch(() => {
+        throw app.httpErrors.notFound("Arquivo nao encontrado no servidor.");
+      });
+      const stream = createReadStream(absPath);
+      const encoded = encodeURIComponent(row.fileName);
+      return reply
+        .header("Content-Disposition", `inline; filename*=UTF-8''${encoded}`)
+        .type(row.mimeType)
+        .send(stream);
+    },
+  );
+
   app.get("/:id/attachments", { preHandler: [app.authenticate] }, async (request) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const user = request.authUser!;
@@ -315,11 +570,64 @@ export async function quoteRoutes(app: FastifyInstance) {
       throw app.httpErrors.forbidden("Sem permissao para visualizar anexos.");
     }
 
-    return prisma.quoteAttachment.findMany({
+    const rows = await prisma.quoteAttachment.findMany({
       where: { quoteId: params.id, isActive: true },
       orderBy: { uploadedAt: "desc" },
     });
+    return rows.map(quoteAttachmentToJson);
   });
+
+  app.delete(
+    "/:id/attachments/:attachmentId",
+    { preHandler: [app.authenticate] },
+    async (request, reply) => {
+      const params = z
+        .object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
+        .parse(request.params);
+      const user = request.authUser!;
+      const current = await prisma.quote.findUnique({ where: { id: params.id } });
+      if (!current || current.deletedAt) {
+        throw app.httpErrors.notFound("Orcamento nao encontrado.");
+      }
+      if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+        throw app.httpErrors.forbidden("Sem permissao para remover este anexo.");
+      }
+      if (
+        user.role === UserRole.REPRESENTANTE &&
+        current.status === QuoteStatus.ENVIADO_ANALISE
+      ) {
+        throw app.httpErrors.forbidden(
+          "Representante nao pode remover anexos enquanto o orcamento esta em analise.",
+        );
+      }
+      const row = await prisma.quoteAttachment.findFirst({
+        where: {
+          id: params.attachmentId,
+          quoteId: params.id,
+          isActive: true,
+        },
+      });
+      if (!row) {
+        throw app.httpErrors.notFound("Anexo nao encontrado.");
+      }
+      await prisma.quoteAttachment.update({
+        where: { id: row.id },
+        data: { isActive: false },
+      });
+      return reply.code(204).send();
+    },
+  );
+
+  /** Legado / clientes antigos — mesmo handler que POST /:id/upload */
+  app.get("/:id/attachments/upload", { preHandler: [app.authenticate] }, async () => ({
+    ok: true,
+    prefer: "GET /quotes/:id/upload",
+    post: "Use POST /quotes/:id/upload (canonico) ou POST .../attachments/upload",
+  }));
+
+  app.post("/:id/attachments/upload", { preHandler: [app.authenticate] }, async (request, reply) =>
+    postQuoteMultipartUpload(app, request, reply),
+  );
 
   app.post("/:id/attachments", { preHandler: [app.authenticate] }, async (request, reply) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
@@ -342,18 +650,22 @@ export async function quoteRoutes(app: FastifyInstance) {
       throw app.httpErrors.forbidden("Sem permissao para anexar arquivo.");
     }
 
+    const attachmentId = randomUUID();
+    const fileUrl = attachmentDownloadUrl(params.id, attachmentId);
     const attachment = await prisma.quoteAttachment.create({
       data: {
+        id: attachmentId,
         quoteId: params.id,
         attachmentType: body.attachmentType,
         fileName: body.fileName,
         mimeType: body.mimeType,
         sizeBytes: body.sizeBytes,
         storagePath: body.storagePath,
+        fileUrl,
         uploadedBy: user.sub,
       },
     });
 
-    return reply.code(201).send(attachment);
+    return reply.code(201).send(quoteAttachmentToJson(attachment));
   });
 }

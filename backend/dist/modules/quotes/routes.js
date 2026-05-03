@@ -4,6 +4,7 @@ exports.quoteRoutes = quoteRoutes;
 const client_1 = require("@prisma/client");
 const zod_1 = require("zod");
 const prisma_1 = require("../../lib/prisma");
+const save_upload_1 = require("../../lib/save-upload");
 const createQuoteSchema = zod_1.z.object({
     quoteNumber: zod_1.z.string().min(3),
     clientId: zod_1.z.string().uuid(),
@@ -24,14 +25,24 @@ function canManageQuote(role, sellerUserId, currentUserId) {
     }
     return sellerUserId === currentUserId;
 }
+function prazoPreenchido(body) {
+    return Boolean(body.deliveryDeadline);
+}
 async function ensureAnalysisRequirements(quoteId, app) {
     const quote = await prisma_1.prisma.quote.findUnique({ where: { id: quoteId } });
     if (!quote) {
         throw app.httpErrors.notFound("Orcamento nao encontrado.");
     }
-    if (!quote.deliveryLocation || !quote.paymentMethod || !quote.deliveryDeadline) {
+    if (!quote.quoteNumber || !quote.clientId || !quote.deliveryLocation || !quote.paymentMethod || !quote.orderNotes) {
         throw app.httpErrors.badRequest("Campos obrigatorios para envio de analise nao preenchidos.");
     }
+    const approvedBudget = await prisma_1.prisma.quoteAttachment.findFirst({
+        where: {
+            quoteId,
+            attachmentType: client_1.AttachmentType.ORCAMENTO_APROVADO,
+            isActive: true,
+        },
+    });
     const arte = await prisma_1.prisma.quoteAttachment.findFirst({
         where: {
             quoteId,
@@ -41,6 +52,9 @@ async function ensureAnalysisRequirements(quoteId, app) {
     });
     if (!arte) {
         throw app.httpErrors.badRequest("Anexo ARTE_ORCAMENTO e obrigatorio para envio.");
+    }
+    if (!approvedBudget) {
+        throw app.httpErrors.badRequest("Anexo ORCAMENTO_APROVADO e obrigatorio para envio.");
     }
 }
 async function quoteRoutes(app) {
@@ -99,16 +113,23 @@ async function quoteRoutes(app) {
         if (user.role === client_1.UserRole.REPRESENTANTE && sellerUserId !== user.sub) {
             throw app.httpErrors.forbidden("Representante so pode criar orcamento proprio.");
         }
+        if (user.role === client_1.UserRole.REPRESENTANTE && prazoPreenchido(body)) {
+            throw app.httpErrors.forbidden("Representante nao pode informar prazo de entrega. Apenas Gestor ou Master.");
+        }
         const quote = await prisma_1.prisma.quote.create({
             data: {
                 quoteNumber: body.quoteNumber,
                 clientId: body.clientId,
                 sellerUserId,
                 createdBy: user.sub,
-                deliveryLocation: body.deliveryLocation,
-                paymentMethod: body.paymentMethod,
-                orderNotes: body.orderNotes,
-                deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : null,
+                deliveryLocation: body.deliveryLocation ?? null,
+                paymentMethod: body.paymentMethod ?? null,
+                orderNotes: body.orderNotes ?? null,
+                deliveryDeadline: user.role === client_1.UserRole.REPRESENTANTE
+                    ? null
+                    : body.deliveryDeadline
+                        ? new Date(body.deliveryDeadline)
+                        : null,
             },
         });
         await prisma_1.prisma.quoteStatusHistory.create({
@@ -130,6 +151,9 @@ async function quoteRoutes(app) {
             throw app.httpErrors.notFound("Orcamento nao encontrado.");
         }
         if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+            if (user.role === client_1.UserRole.REPRESENTANTE) {
+                throw app.httpErrors.forbidden("Este orcamento pertence a outro representante e nao pode ser editado por este usuario.");
+            }
             throw app.httpErrors.forbidden("Sem permissao para editar este orcamento.");
         }
         if (current.status === client_1.QuoteStatus.APROVADO &&
@@ -137,15 +161,28 @@ async function quoteRoutes(app) {
             user.role !== client_1.UserRole.GESTOR) {
             throw app.httpErrors.forbidden("Orcamento aprovado so pode ser editado por Gestor ou Master.");
         }
+        if (user.role === client_1.UserRole.REPRESENTANTE &&
+            current.status === client_1.QuoteStatus.ENVIADO_ANALISE) {
+            throw app.httpErrors.forbidden("Representante nao pode editar orcamento enviado para analise. Edicao liberada apenas se o gestor recusar.");
+        }
+        if (user.role === client_1.UserRole.REPRESENTANTE && body.deliveryDeadline !== undefined) {
+            throw app.httpErrors.forbidden("Representante nao pode alterar prazo de entrega.");
+        }
+        const data = {};
+        if (body.quoteNumber !== undefined)
+            data.quoteNumber = body.quoteNumber;
+        if (body.deliveryLocation !== undefined)
+            data.deliveryLocation = body.deliveryLocation;
+        if (body.paymentMethod !== undefined)
+            data.paymentMethod = body.paymentMethod;
+        if (body.orderNotes !== undefined)
+            data.orderNotes = body.orderNotes;
+        if (user.role !== client_1.UserRole.REPRESENTANTE && body.deliveryDeadline !== undefined) {
+            data.deliveryDeadline = body.deliveryDeadline ? new Date(body.deliveryDeadline) : null;
+        }
         return prisma_1.prisma.quote.update({
             where: { id: params.id },
-            data: {
-                quoteNumber: body.quoteNumber,
-                deliveryLocation: body.deliveryLocation,
-                paymentMethod: body.paymentMethod,
-                orderNotes: body.orderNotes,
-                deliveryDeadline: body.deliveryDeadline ? new Date(body.deliveryDeadline) : undefined,
-            },
+            data,
         });
     });
     app.delete("/:id", { preHandler: [app.authenticate] }, async (request, reply) => {
@@ -292,5 +329,56 @@ async function quoteRoutes(app) {
             },
         });
         return reply.code(201).send(attachment);
+    });
+    app.post("/:id/attachments/upload", { preHandler: [app.authenticate] }, async (request, reply) => {
+        const params = zod_1.z.object({ id: zod_1.z.string().uuid() }).parse(request.params);
+        const user = request.authUser;
+        const current = await prisma_1.prisma.quote.findUnique({ where: { id: params.id } });
+        if (!current || current.deletedAt) {
+            throw app.httpErrors.notFound("Orcamento nao encontrado.");
+        }
+        if (!canManageQuote(user.role, current.sellerUserId, user.sub)) {
+            throw app.httpErrors.forbidden("Sem permissao para anexar arquivo.");
+        }
+        let filePart = null;
+        let attachmentTypeRaw;
+        try {
+            for await (const part of request.parts()) {
+                if (part.type === "file") {
+                    if (part.fieldname === "file") {
+                        filePart = part;
+                    }
+                    else {
+                        await part.toBuffer();
+                    }
+                }
+                else if (part.fieldname === "attachmentType") {
+                    attachmentTypeRaw = String(part.value);
+                }
+            }
+        }
+        catch {
+            throw app.httpErrors.badRequest("Upload invalido ou arquivo excede 25 MB.");
+        }
+        if (!filePart) {
+            throw app.httpErrors.badRequest("Envie um arquivo no campo file.");
+        }
+        const attachmentType = zod_1.z.nativeEnum(client_1.AttachmentType).parse(attachmentTypeRaw);
+        const saved = await (0, save_upload_1.saveMultipartToQuoteDir)(params.id, filePart);
+        const attachment = await prisma_1.prisma.quoteAttachment.create({
+            data: {
+                quoteId: params.id,
+                attachmentType,
+                fileName: saved.fileName,
+                mimeType: saved.mimeType,
+                sizeBytes: saved.sizeBytes,
+                storagePath: saved.relativePath,
+                uploadedBy: user.sub,
+            },
+        });
+        return reply.code(201).send({
+            ...attachment,
+            sizeBytes: attachment.sizeBytes.toString(),
+        });
     });
 }

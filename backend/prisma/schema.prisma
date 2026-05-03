@@ -119,6 +119,8 @@ model QuoteAttachment {
   mimeType       String         @map("mime_type")
   sizeBytes      BigInt         @map("size_bytes")
   storagePath    String         @map("storage_path")
+  /// URL absoluta do endpoint autenticado GET .../attachments/:id/file (gravada no upload).
+  fileUrl        String?        @map("file_url")
   uploadedBy     String         @map("uploaded_by")
   uploadedAt     DateTime       @default(now()) @map("uploaded_at")
   isActive       Boolean        @default(true) @map("is_active")

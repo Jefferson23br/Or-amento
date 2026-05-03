@@ -11,6 +11,8 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().optional(),
   API_BASE_URL: z.string().url(),
   UPLOAD_ROOT: z.string().min(1),
+  /** Limite por arquivo no multipart (MB). Alinhar Nginx client_max_body_size e Cloudflare. */
+  MAX_UPLOAD_MB: z.coerce.number().min(1).max(500).default(100),
 });
 
 const parsed = envSchema.safeParse(process.env);
