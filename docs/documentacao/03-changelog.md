@@ -10,6 +10,20 @@
 
 ---
 
+## 2026-05-03
+
+- Autor/maquina: documentação consolidada (Cursor)
+- Tipo: docs
+- Impacto: docs, continuidade entre máquinas
+- Mudancas:
+  - Criado `docs/documentacao/07-handoff-desenvolvimento-e-historico.md`: handoff técnico (estrutura do repo, backend/frontend, deploy, correções conhecidas, checklist, template de passagem).
+  - Atualizado `docs/README.md` com referência ao novo handoff.
+  - `04-handoff-operacional.md` passa a apontar para o documento `07` como complemento.
+- Proximo passo:
+  - Em cada sessão relevante, preencher o template no fim do ficheiro `07` e/ou uma entrada nova neste changelog.
+
+---
+
 ## 2026-04-30
 
 - Autor/maquina: Cursor (computador principal)
