@@ -1,21 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { API_URL, TOKEN_KEY, authHeaders } from "./lib/api";
+import { API_URL, TOKEN_KEY, authHeaders, authHeadersBearer, fetchQuoteAttachmentUpload } from "./lib/api";
 import { AppLayout } from "./layout/AppLayout";
 import { ClientsPage } from "./pages/ClientsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { UsersPage } from "./pages/UsersPage";
-import type {
-  AttachmentType,
-  Client,
-  Quote,
-  QuoteAttachment,
-  QuoteAttachmentDraft,
-  UserInfo,
-} from "./types";
+import { ErrorDialog } from "./components/ErrorDialog";
+import type { AttachmentType, Client, Quote, QuoteAttachment, UserInfo } from "./types";
+import { ATTACHMENT_SLOTS, type DraftFilesByType } from "./types";
 
 function App() {
   const [email, setEmail] = useState("jeffersonlima@jeffersonlima.net.br");
@@ -49,6 +44,14 @@ function App() {
   const [editingQuotePaymentMethod, setEditingQuotePaymentMethod] = useState("");
   const [editingQuoteOrderNotes, setEditingQuoteOrderNotes] = useState("");
   const [editingQuoteDeliveryDeadline, setEditingQuoteDeliveryDeadline] = useState("");
+  /** Valores ao abrir edicao — para saber se Salvar precisa chamar a API. */
+  const [quoteEditBaseline, setQuoteEditBaseline] = useState<{
+    quoteNumber: string;
+    deliveryLocation: string;
+    paymentMethod: string;
+    orderNotes: string;
+    deliveryDeadline: string;
+  } | null>(null);
   const [showCreateQuotePanel, setShowCreateQuotePanel] = useState(false);
   const [filterCreatedFrom, setFilterCreatedFrom] = useState("");
   const [filterCreatedTo, setFilterCreatedTo] = useState("");
@@ -58,23 +61,23 @@ function App() {
   const [filterDeliveryTo, setFilterDeliveryTo] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [attachmentQuoteId, setAttachmentQuoteId] = useState("");
-  const [attachmentType, setAttachmentType] = useState<AttachmentType>("ARTE_ORCAMENTO");
-  const [attachmentFileName, setAttachmentFileName] = useState("");
-  const [attachmentMimeType, setAttachmentMimeType] = useState("application/pdf");
-  const [attachmentSizeBytes, setAttachmentSizeBytes] = useState("1024");
-  const [attachmentStoragePath, setAttachmentStoragePath] = useState("");
-  const [createBudgetFileName, setCreateBudgetFileName] = useState("");
-  const [createBudgetPath, setCreateBudgetPath] = useState("");
-  const [createArteFileName, setCreateArteFileName] = useState("");
-  const [createArtePath, setCreateArtePath] = useState("");
-  const [createProofFileName, setCreateProofFileName] = useState("");
-  const [createProofPath, setCreateProofPath] = useState("");
-  const [createGeneralFileName, setCreateGeneralFileName] = useState("");
-  const [createGeneralPath, setCreateGeneralPath] = useState("");
   const [quoteAttachments, setQuoteAttachments] = useState<QuoteAttachment[]>([]);
-  const [draftAttachments, setDraftAttachments] = useState<QuoteAttachmentDraft[]>([]);
+  const [draftFilesByType, setDraftFilesByType] = useState<DraftFilesByType>({});
+  const [quoteWorkspaceBusy, setQuoteWorkspaceBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [errorModal, setErrorModal] = useState<string | null>(null);
   const headers = useMemo(() => authHeaders(token), [token]);
+  const headersBearer = useMemo(() => authHeadersBearer(token), [token]);
+
+  async function readApiError(response: Response, fallback: string) {
+    try {
+      const data = (await response.json()) as { message?: string };
+      if (data?.message) return data.message;
+      return fallback;
+    } catch {
+      return fallback;
+    }
+  }
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
@@ -114,14 +117,25 @@ function App() {
 
       const [meRes, clientsRes, quotesRes] = await Promise.all([
         fetch(`${API_URL}/system/me`, { headers }),
-        fetch(
-          `${API_URL}/clients${clientSearch.trim() ? `?search=${encodeURIComponent(clientSearch.trim())}` : ""}`,
-          { headers },
-        ),
+        // Lista completa para dashboard, orcamentos e filtros; busca na tela Clientes e so local.
+        fetch(`${API_URL}/clients`, { headers }),
         fetch(quoteUrl, { headers }),
       ]);
-      if (!meRes.ok || !clientsRes.ok || !quotesRes.ok) {
-        setMessage("Sessao invalida ou API indisponivel.");
+      if (!meRes.ok) {
+        if (meRes.status === 401) {
+          localStorage.removeItem(TOKEN_KEY);
+          setToken("");
+          setUser(null);
+          setClients([]);
+          setQuotes([]);
+          setMessage("Sessao expirada. Entre novamente.");
+        } else {
+          setMessage("Sessao invalida ou API indisponivel.");
+        }
+        return;
+      }
+      if (!clientsRes.ok || !quotesRes.ok) {
+        setMessage("Nao foi possivel carregar clientes ou orcamentos.");
         return;
       }
       setUser(await meRes.json());
@@ -188,9 +202,9 @@ function App() {
 
   async function deleteClient(client: Client) {
     if (!window.confirm(`Excluir cliente ${client.name}?`)) return;
-    const response = await fetch(`${API_URL}/clients/${client.id}`, { method: "DELETE", headers });
+    const response = await fetch(`${API_URL}/clients/${client.id}`, { method: "DELETE", headers: headersBearer });
     if (!response.ok) {
-      setMessage("Nao foi possivel excluir cliente.");
+      setErrorModal(await readApiError(response, "Nao foi possivel excluir cliente."));
       return;
     }
     await loadData();
@@ -221,56 +235,74 @@ function App() {
 
   async function createQuote(event: FormEvent) {
     event.preventDefault();
-    const response = await fetch(`${API_URL}/quotes`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        quoteNumber,
-        clientId: quoteClientId,
+    setQuoteWorkspaceBusy(true);
+    try {
+      const comercial = {
         deliveryLocation: quoteDeliveryLocation || undefined,
         paymentMethod: quotePaymentMethod || undefined,
         orderNotes: quoteOrderNotes || undefined,
-        deliveryDeadline: quoteDeliveryDeadline ? new Date(quoteDeliveryDeadline).toISOString() : undefined,
-      }),
-    });
-    if (!response.ok) {
-      setMessage("Nao foi possivel criar orcamento.");
-      return;
-    }
-    const created: Quote = await response.json();
-    if (draftAttachments.length > 0) {
-      for (const item of draftAttachments) {
-        await fetch(`${API_URL}/quotes/${created.id}/attachments`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(item),
-        });
+      };
+      const response = await fetch(`${API_URL}/quotes`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          quoteNumber,
+          clientId: quoteClientId,
+          ...comercial,
+          ...(user?.role === "REPRESENTANTE"
+            ? {}
+            : { deliveryDeadline: quoteDeliveryDeadline ? new Date(quoteDeliveryDeadline).toISOString() : undefined }),
+        }),
+      });
+      if (!response.ok) {
+        setErrorModal(await readApiError(response, "Nao foi possivel criar orcamento."));
+        return;
       }
+      const created = (await response.json()) as Quote;
+      for (const slot of ATTACHMENT_SLOTS) {
+        for (const file of draftFilesByType[slot.type] ?? []) {
+          const up = await fetchQuoteAttachmentUpload(token, created.id, slot.type, file);
+          if (!up.ok) {
+            setErrorModal(
+              await readApiError(
+                up,
+                `Orcamento criado, mas falhou o upload de ${slot.title}: ${file.name}`,
+              ),
+            );
+            await loadData();
+            await loadAttachmentsForQuote(created.id);
+            beginEditQuote(created);
+            setDraftFilesByType({});
+            setQuoteNumber("");
+            setQuoteDeliveryLocation("");
+            setQuotePaymentMethod("");
+            setQuoteOrderNotes("");
+            setQuoteDeliveryDeadline("");
+            return;
+          }
+        }
+      }
+      setDraftFilesByType({});
+      setQuoteNumber("");
+      setQuoteDeliveryLocation("");
+      setQuotePaymentMethod("");
+      setQuoteOrderNotes("");
+      setQuoteDeliveryDeadline("");
+      beginEditQuote(created);
+      setMessage(
+        "Orcamento salvo. Os anexos estao abaixo: envie o que faltar ao servidor e use Enviar para analise quando estiver pronto.",
+      );
+      await loadData();
+      await loadAttachmentsForQuote(created.id);
+    } finally {
+      setQuoteWorkspaceBusy(false);
     }
-    setQuoteNumber("");
-    setQuoteClientId("");
-    setQuoteDeliveryLocation("");
-    setQuotePaymentMethod("");
-    setQuoteOrderNotes("");
-    setQuoteDeliveryDeadline("");
-    setAttachmentQuoteId(created.id);
-    setDraftAttachments([]);
-    setCreateBudgetFileName("");
-    setCreateBudgetPath("");
-    setCreateArteFileName("");
-    setCreateArtePath("");
-    setCreateProofFileName("");
-    setCreateProofPath("");
-    setCreateGeneralFileName("");
-    setCreateGeneralPath("");
-    setShowCreateQuotePanel(true);
-    setMessage("Orcamento criado. Agora voce pode anexar arquivos nesse orcamento.");
-    await loadData();
-    await loadAttachmentsForQuote(created.id);
   }
 
   function beginEditQuote(quote: Quote) {
+    setShowCreateQuotePanel(true);
     setEditingQuoteId(quote.id);
+    setQuoteClientId(quote.clientId ?? "");
     setEditingQuoteNumber(quote.quoteNumber);
     setEditingQuoteDeliveryLocation(quote.deliveryLocation ?? "");
     setEditingQuotePaymentMethod(quote.paymentMethod ?? "");
@@ -279,6 +311,15 @@ function App() {
       quote.deliveryDeadline ? new Date(quote.deliveryDeadline).toISOString().slice(0, 16) : "",
     );
     setAttachmentQuoteId(quote.id);
+    setQuoteEditBaseline({
+      quoteNumber: quote.quoteNumber,
+      deliveryLocation: quote.deliveryLocation ?? "",
+      paymentMethod: quote.paymentMethod ?? "",
+      orderNotes: quote.orderNotes ?? "",
+      deliveryDeadline: quote.deliveryDeadline
+        ? new Date(quote.deliveryDeadline).toISOString().slice(0, 16)
+        : "",
+    });
   }
 
   function cancelEditQuote() {
@@ -288,40 +329,99 @@ function App() {
     setEditingQuotePaymentMethod("");
     setEditingQuoteOrderNotes("");
     setEditingQuoteDeliveryDeadline("");
+    setQuoteEditBaseline(null);
+    setShowCreateQuotePanel(false);
   }
 
-  async function saveEditQuote(event: FormEvent) {
+  /** Cancela edicao e fecha o painel de documentos (botao Cancelar na UI). */
+  function cancelEditQuoteAndCloseDocuments() {
+    cancelEditQuote();
+    setAttachmentQuoteId("");
+    setQuoteAttachments([]);
+  }
+
+  function toggleCreateQuotePanel() {
+    if (!showCreateQuotePanel) {
+      cancelEditQuote();
+      setAttachmentQuoteId("");
+      setDraftFilesByType({});
+      setQuoteNumber("");
+      setQuoteClientId("");
+      setQuoteDeliveryLocation("");
+      setQuotePaymentMethod("");
+      setQuoteOrderNotes("");
+      setQuoteDeliveryDeadline("");
+    }
+    setShowCreateQuotePanel(!showCreateQuotePanel);
+  }
+
+  async function saveEditQuote(event: FormEvent): Promise<boolean> {
     event.preventDefault();
-    if (!editingQuoteId) return;
-    const response = await fetch(`${API_URL}/quotes/${editingQuoteId}`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({
-        quoteNumber: editingQuoteNumber,
+    const quoteId = editingQuoteId;
+    if (!quoteId) return false;
+
+    setQuoteWorkspaceBusy(true);
+    try {
+      const baseline = quoteEditBaseline;
+      const hasFormChanges =
+        !baseline ||
+        editingQuoteNumber !== baseline.quoteNumber ||
+        editingQuoteDeliveryLocation !== baseline.deliveryLocation ||
+        editingQuotePaymentMethod !== baseline.paymentMethod ||
+        editingQuoteOrderNotes !== baseline.orderNotes ||
+        editingQuoteDeliveryDeadline !== baseline.deliveryDeadline;
+
+      if (!hasFormChanges) {
+        setMessage("Nenhuma alteracao nos campos. Painel fechado.");
+        cancelEditQuoteAndCloseDocuments();
+        return true;
+      }
+
+      const comercial = {
         deliveryLocation: editingQuoteDeliveryLocation || undefined,
         paymentMethod: editingQuotePaymentMethod || undefined,
         orderNotes: editingQuoteOrderNotes || undefined,
-        deliveryDeadline: editingQuoteDeliveryDeadline
-          ? new Date(editingQuoteDeliveryDeadline).toISOString()
-          : undefined,
-      }),
-    });
-    if (!response.ok) {
-      setMessage("Nao foi possivel editar orcamento.");
-      return;
+      };
+      const response = await fetch(`${API_URL}/quotes/${quoteId}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          quoteNumber: editingQuoteNumber,
+          ...comercial,
+          ...(user?.role === "REPRESENTANTE"
+            ? {}
+            : {
+                deliveryDeadline: editingQuoteDeliveryDeadline
+                  ? new Date(editingQuoteDeliveryDeadline).toISOString()
+                  : undefined,
+              }),
+        }),
+      });
+      if (!response.ok) {
+        setErrorModal(await readApiError(response, "Nao foi possivel editar orcamento."));
+        return false;
+      }
+      await loadAttachmentsForQuote(quoteId);
+      cancelEditQuoteAndCloseDocuments();
+      await loadData();
+      setMessage("Alteracoes gravadas. Painel fechado.");
+      return true;
+    } finally {
+      setQuoteWorkspaceBusy(false);
     }
-    cancelEditQuote();
-    await loadData();
   }
 
   async function sendAnalysis(quote: Quote) {
     const response = await fetch(`${API_URL}/quotes/${quote.id}/send-analysis`, {
       method: "POST",
-      headers,
+      headers: headersBearer,
     });
     if (!response.ok) {
-      setMessage(
-        "Nao foi possivel enviar para analise. Verifique campos obrigatorios e anexo ARTE_ORCAMENTO.",
+      setErrorModal(
+        await readApiError(
+          response,
+          "Nao foi possivel enviar para analise. Verifique campos e anexos obrigatorios.",
+        ),
       );
       return;
     }
@@ -332,10 +432,10 @@ function App() {
     if (!window.confirm(`Excluir orcamento ${quote.quoteNumber}?`)) return;
     const response = await fetch(`${API_URL}/quotes/${quote.id}`, {
       method: "DELETE",
-      headers,
+      headers: headersBearer,
     });
     if (!response.ok) {
-      setMessage("Nao foi possivel excluir orcamento.");
+      setErrorModal(await readApiError(response, "Nao foi possivel excluir orcamento."));
       return;
     }
     await loadData();
@@ -345,9 +445,9 @@ function App() {
     if (!status) return;
     const payload: { status: string; reason?: string } = { status };
     if (status === "RECUSADO") {
-      const reason = window.prompt("Informe o motivo da recusa (minimo 10 caracteres):", "") ?? "";
+      const reason = window.prompt("Informe o motivo da reprovacao (minimo 10 caracteres):", "") ?? "";
       if (reason.length < 10) {
-        setMessage("Motivo de recusa invalido.");
+        setErrorModal("Motivo de reprovacao invalido (minimo 10 caracteres).");
         return;
       }
       payload.reason = reason;
@@ -358,7 +458,7 @@ function App() {
       body: JSON.stringify(payload),
     });
     if (!response.ok) {
-      setMessage("Nao foi possivel alterar status do orcamento.");
+      setErrorModal(await readApiError(response, "Nao foi possivel alterar status do orcamento."));
       return;
     }
     await loadData();
@@ -372,79 +472,99 @@ function App() {
     const response = await fetch(`${API_URL}/quotes/${quoteId}/attachments`, { headers });
     if (!response.ok) {
       setQuoteAttachments([]);
+      setErrorModal(await readApiError(response, "Nao foi possivel carregar anexos deste orcamento."));
       return;
     }
-    setQuoteAttachments(await response.json());
+    try {
+      setQuoteAttachments(await response.json());
+    } catch {
+      setErrorModal("Resposta invalida ao listar anexos. Atualize o backend (serializacao de anexos).");
+      setQuoteAttachments([]);
+    }
   }
 
-  async function createAttachment(event: FormEvent) {
-    event.preventDefault();
-    if (!attachmentQuoteId) {
-      return;
+  async function uploadAttachmentToQuote(
+    quoteId: string,
+    type: AttachmentType,
+    file: File,
+    silent?: boolean,
+  ): Promise<boolean> {
+    const response = await fetchQuoteAttachmentUpload(token, quoteId, type, file);
+    if (!response.ok) {
+      setErrorModal(
+        await readApiError(response, "Nao foi possivel enviar o arquivo. Apenas imagem ou PDF. Max 100 MB."),
+      );
+      return false;
     }
-    const response = await fetch(`${API_URL}/quotes/${attachmentQuoteId}/attachments`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        attachmentType,
-        fileName: attachmentFileName,
-        mimeType: attachmentMimeType,
-        sizeBytes: attachmentSizeBytes,
-        storagePath: attachmentStoragePath,
-      }),
+    if (!silent) setMessage("Anexo enviado com sucesso.");
+    else setMessage(`Enviado: ${file.name}`);
+    await loadAttachmentsForQuote(quoteId);
+    return true;
+  }
+
+  async function uploadQuoteAttachment(
+    type: AttachmentType,
+    file: File,
+    silentSuccess = false,
+  ): Promise<boolean> {
+    if (!attachmentQuoteId) {
+      setErrorModal(
+        "Nao ha orcamento em edicao com ID no painel. Em «Novo orcamento», use os anexos de rascunho e clique Salvar (os ficheiros sobem apos criar o orcamento). Se estiver a editar, feche e volte a abrir «Editar».",
+      );
+      return false;
+    }
+    return uploadAttachmentToQuote(attachmentQuoteId, type, file, silentSuccess);
+  }
+
+  function addDraftFiles(type: AttachmentType, files: FileList | null) {
+    if (!files?.length) return;
+    const added = Array.from(files);
+    setDraftFilesByType((prev) => ({
+      ...prev,
+      [type]: [...(prev[type] ?? []), ...added],
+    }));
+    setMessage(
+      `${added.length} ficheiro(s) em rascunho (${type}). Ainda nao ha pedido HTTP: use «Salvar» para criar o orcamento e enviar; no explorador use a aba Rede (F12), nao o separador Console, para ver os POST.`,
+    );
+  }
+
+  function removeDraftFile(type: AttachmentType, index: number) {
+    setDraftFilesByType((prev) => {
+      const arr = [...(prev[type] ?? [])];
+      arr.splice(index, 1);
+      const next = { ...prev };
+      if (arr.length) next[type] = arr;
+      else delete next[type];
+      return next;
+    });
+  }
+
+  async function deleteServerAttachment(quoteId: string, attachmentId: string) {
+    if (!window.confirm("Remover este arquivo do orcamento?")) return;
+    const response = await fetch(`${API_URL}/quotes/${quoteId}/attachments/${attachmentId}`, {
+      method: "DELETE",
+      headers: headersBearer,
     });
     if (!response.ok) {
-      setMessage("Nao foi possivel anexar arquivo.");
+      setErrorModal(await readApiError(response, "Nao foi possivel remover o anexo."));
       return;
     }
-    setAttachmentFileName("");
-    setAttachmentStoragePath("");
-    setMessage("Anexo registrado com sucesso.");
-    await loadAttachmentsForQuote(attachmentQuoteId);
-  }
-
-  function removeDraftAttachment(index: number) {
-    setDraftAttachments((prev) => prev.filter((_, i) => i !== index));
-  }
-
-  function addDraftAttachment(type: AttachmentType, fileName: string, storagePath: string) {
-    if (!fileName || !storagePath) {
-      setMessage("Preencha nome e caminho do arquivo.");
-      return;
-    }
-    const draft: QuoteAttachmentDraft = {
-      attachmentType: type,
-      fileName,
-      mimeType: attachmentMimeType,
-      sizeBytes: attachmentSizeBytes,
-      storagePath,
-    };
-    setDraftAttachments((prev) => [draft, ...prev]);
-    setMessage("Arquivo adicionado ao rascunho.");
-
-    if (type === "ORCAMENTO_APROVADO") {
-      setCreateBudgetFileName("");
-      setCreateBudgetPath("");
-    } else if (type === "ARTE_ORCAMENTO") {
-      setCreateArteFileName("");
-      setCreateArtePath("");
-    } else if (type === "COMPROVANTE") {
-      setCreateProofFileName("");
-      setCreateProofPath("");
-    } else {
-      setCreateGeneralFileName("");
-      setCreateGeneralPath("");
-    }
+    await loadAttachmentsForQuote(quoteId);
   }
 
   async function sendAnalysisById(quoteId: string) {
     if (!quoteId) return;
     const response = await fetch(`${API_URL}/quotes/${quoteId}/send-analysis`, {
       method: "POST",
-      headers,
+      headers: headersBearer,
     });
     if (!response.ok) {
-      setMessage("Nao foi possivel enviar para analise.");
+      setErrorModal(
+        await readApiError(
+          response,
+          "Nao foi possivel enviar para analise. Verifique campos e anexos obrigatorios.",
+        ),
+      );
       return;
     }
     await loadData();
@@ -483,12 +603,12 @@ function App() {
     setUsers([]);
     setClients([]);
     setQuotes([]);
-    cancelEditQuote();
+    cancelEditQuoteAndCloseDocuments();
   }
 
   useEffect(() => {
     void loadData();
-  }, [token, clientSearch]);
+  }, [token]);
 
   useEffect(() => {
     void loadUsers();
@@ -518,11 +638,12 @@ function App() {
       <Routes>
         <Route element={<AppLayout user={user} onLogout={logout} />}>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage clients={clients} quotes={quotes} />} />
+          <Route path="/dashboard" element={<DashboardPage token={token} user={user} />} />
           <Route
             path="/clientes"
             element={
               <ClientsPage
+                currentUserRole={user?.role}
                 clients={clients}
                 clientName={clientName}
                 clientEmail={clientEmail}
@@ -554,6 +675,8 @@ function App() {
                 clients={clients}
                 quotes={quotes}
                 currentUserRole={user?.role}
+                token={token}
+                showError={setErrorModal}
                 quoteNumber={quoteNumber}
                 quoteClientId={quoteClientId}
                 quoteDeliveryLocation={quoteDeliveryLocation}
@@ -579,14 +702,15 @@ function App() {
                 onEditingQuoteDeliveryDeadlineChange={setEditingQuoteDeliveryDeadline}
                 onCreateQuote={createQuote}
                 onBeginEditQuote={beginEditQuote}
-                onCancelEditQuote={cancelEditQuote}
+                onCancelEditQuote={cancelEditQuoteAndCloseDocuments}
                 onSaveEditQuote={saveEditQuote}
                 onSendAnalysis={sendAnalysis}
                 onDeleteQuote={deleteQuote}
                 onApplyStatus={applyQuoteStatus}
                 onSendAnalysisById={sendAnalysisById}
                 showCreatePanel={showCreateQuotePanel}
-                onToggleCreatePanel={() => setShowCreateQuotePanel((prev) => !prev)}
+                onToggleCreatePanel={toggleCreateQuotePanel}
+                workspaceSubmitting={quoteWorkspaceBusy}
                 filterCreatedFrom={filterCreatedFrom}
                 filterCreatedTo={filterCreatedTo}
                 filterSeller={filterSeller}
@@ -603,38 +727,12 @@ function App() {
                 onFilterStatusChange={setFilterStatus}
                 onApplyFilters={loadData}
                 attachmentQuoteId={attachmentQuoteId}
-                attachmentType={attachmentType}
-                attachmentFileName={attachmentFileName}
-                attachmentMimeType={attachmentMimeType}
-                attachmentSizeBytes={attachmentSizeBytes}
-                attachmentStoragePath={attachmentStoragePath}
                 quoteAttachments={quoteAttachments}
-                draftAttachments={draftAttachments}
-                onAttachmentQuoteIdChange={setAttachmentQuoteId}
-                onAttachmentTypeChange={setAttachmentType}
-                onAttachmentFileNameChange={setAttachmentFileName}
-                onAttachmentMimeTypeChange={setAttachmentMimeType}
-                onAttachmentSizeBytesChange={setAttachmentSizeBytes}
-                onAttachmentStoragePathChange={setAttachmentStoragePath}
-                onCreateAttachment={createAttachment}
-                onRemoveDraftAttachment={removeDraftAttachment}
-                createBudgetFileName={createBudgetFileName}
-                createBudgetPath={createBudgetPath}
-                createArteFileName={createArteFileName}
-                createArtePath={createArtePath}
-                createProofFileName={createProofFileName}
-                createProofPath={createProofPath}
-                createGeneralFileName={createGeneralFileName}
-                createGeneralPath={createGeneralPath}
-                onCreateBudgetFileNameChange={setCreateBudgetFileName}
-                onCreateBudgetPathChange={setCreateBudgetPath}
-                onCreateArteFileNameChange={setCreateArteFileName}
-                onCreateArtePathChange={setCreateArtePath}
-                onCreateProofFileNameChange={setCreateProofFileName}
-                onCreateProofPathChange={setCreateProofPath}
-                onCreateGeneralFileNameChange={setCreateGeneralFileName}
-                onCreateGeneralPathChange={setCreateGeneralPath}
-                onAddDraftAttachment={addDraftAttachment}
+                draftFilesByType={draftFilesByType}
+                onAddDraftFiles={addDraftFiles}
+                onRemoveDraftFile={removeDraftFile}
+                onUploadAttachment={uploadQuoteAttachment}
+                onDeleteServerAttachment={deleteServerAttachment}
               />
             }
           />
@@ -658,9 +756,11 @@ function App() {
               />
             }
           />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>
       {message ? <p className="message">{message}</p> : null}
+      <ErrorDialog message={errorModal} onClose={() => setErrorModal(null)} />
       <footer className="footer">API: {API_URL}</footer>
     </>
   );
