@@ -21,3 +21,5 @@ Este diretorio consolida a implementacao documental do escopo aprovado.
 3. Planejar execucao em sprints no `03-backlog-mvp-90-dias.md`.
 4. Preparar infraestrutura com `04-arquitetura-deploy-seguranca.md`.
 5. Operar deploy e continuidade em `documentacao/`.
+
+Nota: o guia de deploy (`documentacao/01-deploy-producao-vps-hostinger.md`) explica que o **build do backend** (`npm run build`) precisa de **devDependencies** instaladas na VPS se compilar lá; o changelog regista ajustes recentes de TypeScript (`vite-env.d.ts`, tsconfig).
