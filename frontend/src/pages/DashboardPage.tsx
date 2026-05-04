@@ -7,6 +7,7 @@ import { statusLabelPt } from "../types";
 type Props = {
   token: string;
   user: UserInfo | null;
+  canReadOrcamentos: boolean;
 };
 
 const STATUS_ORDER = ["INICIADO", "PARADO", "ENVIADO_ANALISE", "RECUSADO", "APROVADO"] as const;
@@ -49,14 +50,19 @@ function statusTone(status: string): string {
   }
 }
 
-export function DashboardPage({ token, user }: Props) {
+export function DashboardPage({ token, user, canReadOrcamentos }: Props) {
   const [clients, setClients] = useState<Client[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !canReadOrcamentos) {
+      setClients([]);
+      setQuotes([]);
+      setLoading(false);
+      return;
+    }
     const ac = new AbortController();
     const headers = authHeaders(token);
 
@@ -86,7 +92,7 @@ export function DashboardPage({ token, user }: Props) {
     })();
 
     return () => ac.abort();
-  }, [token]);
+  }, [token, canReadOrcamentos]);
 
   const role = user?.role;
   const isGestorOuMaster = role === "GESTOR" || role === "MASTER";
@@ -152,12 +158,20 @@ export function DashboardPage({ token, user }: Props) {
               : "Resumo dos seus orçamentos."}
           </p>
         </div>
-        <div className="dash-header-actions">
-          <Link to="/orcamentos" className="dash-link-cta">
-            Orçamentos →
-          </Link>
-        </div>
+        {canReadOrcamentos ? (
+          <div className="dash-header-actions">
+            <Link to="/orcamentos" className="dash-link-cta">
+              Orçamentos →
+            </Link>
+          </div>
+        ) : null}
       </header>
+
+      {!canReadOrcamentos ? (
+        <div className="dash-card dash-card--soft dash-alert">
+          Este usuario possui acesso ao Dashboard, mas nao possui permissao para ler dados de orcamentos.
+        </div>
+      ) : null}
 
       {loadError ? (
         <div className="dash-card dash-card--soft dash-alert">{loadError}</div>
