@@ -15,6 +15,7 @@ type Props = {
   onCreateUser: (e: FormEvent) => Promise<void>;
   onUpdateRole: (id: string, role: UserInfo["role"]) => Promise<void>;
   onToggleActive: (id: string, active: boolean) => Promise<void>;
+  onResetPassword: (id: string) => Promise<void>;
 };
 
 export function UsersPage(props: Props) {
@@ -75,6 +76,9 @@ export function UsersPage(props: Props) {
                 </select>
                 <button className={user.active ? "danger" : "ghost"} onClick={() => void props.onToggleActive(user.id, !user.active)} type="button">
                   {user.active ? "Desativar" : "Ativar"}
+                </button>
+                <button className="ghost" onClick={() => void props.onResetPassword(user.id)} type="button">
+                  Alterar senha
                 </button>
               </div>
             </li>
