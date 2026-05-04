@@ -18,6 +18,28 @@ enum UserRole {
   REPRESENTANTE
 }
 
+enum MenuPermission {
+  DASHBOARD
+  ORCAMENTOS
+  USUARIOS
+  PERMISSOES
+  PERFIL
+}
+
+enum UiPermission {
+  DASHBOARD_VIEW
+  ORCAMENTOS_FILTER_CREATED_AT
+  ORCAMENTOS_FILTER_SELLER
+  ORCAMENTOS_FILTER_CLIENT
+  ORCAMENTOS_FILTER_DELIVERY_DEADLINE
+  ORCAMENTOS_FILTER_STATUS
+  ORCAMENTOS_LIST_VIEW
+  ORCAMENTOS_ACTION_EDIT
+  ORCAMENTOS_ACTION_SEND_ANALYSIS
+  ORCAMENTOS_ACTION_CHANGE_STATUS
+  ORCAMENTOS_ACTION_DELETE
+}
+
 enum QuoteStatus {
   INICIADO
   PARADO
@@ -39,6 +61,8 @@ model User {
   email           String      @unique
   passwordHash    String      @map("password_hash")
   role            UserRole
+  menuPermissions MenuPermission[] @default([])
+  uiPermissions   UiPermission[] @default([])
   active          Boolean     @default(true)
   createdAt       DateTime    @default(now()) @map("created_at")
   updatedAt       DateTime    @updatedAt @map("updated_at")
