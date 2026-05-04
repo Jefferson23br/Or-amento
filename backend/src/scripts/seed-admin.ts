@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { UserRole } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { ALL_MENU_PERMISSIONS, ALL_UI_PERMISSIONS } from "../lib/permissions";
 
 async function run() {
   const email = process.env.SEED_MASTER_EMAIL;
@@ -25,6 +26,8 @@ async function run() {
       passwordHash,
       role: UserRole.MASTER,
       active: true,
+      menuPermissions: ALL_MENU_PERMISSIONS,
+      uiPermissions: ALL_UI_PERMISSIONS,
     },
   });
 
