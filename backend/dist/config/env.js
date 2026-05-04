@@ -13,6 +13,8 @@ const envSchema = zod_1.z.object({
     CORS_ORIGINS: zod_1.z.string().optional(),
     API_BASE_URL: zod_1.z.string().url(),
     UPLOAD_ROOT: zod_1.z.string().min(1),
+    /** Limite por arquivo no multipart (MB). Alinhar Nginx client_max_body_size e Cloudflare. */
+    MAX_UPLOAD_MB: zod_1.z.coerce.number().min(1).max(500).default(100),
 });
 const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {
