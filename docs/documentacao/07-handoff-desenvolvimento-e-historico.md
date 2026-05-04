@@ -36,7 +36,7 @@ Or-amento/
 │   │   ├── server.ts        # Entrada
 │   │   ├── config/env.ts    # Variáveis validadas (Zod)
 │   │   ├── lib/             # prisma, save-upload (ficheiros em disco)
-│   │   ├── modules/         # routes por domínio: auth, clients, quotes, users, system
+│   │   ├── modules/         # routes por dominio: auth, clients, quotes, users, system
 │   │   └── plugins/auth.ts  # JWT authenticate
 │   ├── prisma/
 │   │   ├── schema.prisma
@@ -50,7 +50,7 @@ Or-amento/
 │   │   ├── lib/api.ts       # API_URL, authHeaders*, fetch upload multipart
 │   │   ├── types.ts         # Tipos partilhados + ATTACHMENT_SLOTS + statusLabelPt
 │   │   ├── layout/AppLayout.tsx
-│   │   ├── pages/           # DashboardPage, QuotesPage, ClientsPage, LoginPage, UsersPage
+│   │   ├── pages/           # DashboardPage, QuotesPage, ProfilePage, LoginPage, UsersPage
 │   │   └── components/      # ErrorDialog, QuoteViewerModal, …
 │   ├── index.html           # Comentário opcional __ORCAMENTO_API_URL__
 │   ├── .env / .env.example  # VITE_API_URL
@@ -79,7 +79,11 @@ Or-amento/
 - **Uploads:** `@fastify/multipart`; ficheiros gravados sob `UPLOAD_ROOT` (ex. `/srv/orcamento/storage`), ano/mês/quoteId.
 - **Correção importante (multipart “pendente”):** o handler de upload **não pode** guardar a parte `file` e sair do `for await (request.parts())` sem **consumir o stream** antes de o iterador terminar (última parte = ficheiro). A gravação passou a ser **dentro do loop** ao receber o campo `file` (`backend/src/modules/quotes/routes.ts` — `postQuoteMultipartUpload`).
 - **Rotas úteis de anexo:** `POST /quote-upload/:id`, `POST /quotes/:id/upload`, `POST /quotes/:id/attachments/upload` (multipart: `attachmentType` + `file`).
-- **Exclusão:** apenas **GESTOR** e **MASTER** podem `DELETE` clientes e orçamentos (`clients/routes.ts`, `quotes/routes.ts`).
+- **Orcamento (cliente livre):** `POST/PUT /quotes` aceitam `clientName` (texto livre); backend resolve/gera cliente internamente para manter compatibilidade.
+- **Validação de orcamento:** salvar exige numero, cliente/contratante, local de entrega, forma de pagamento e observacoes.
+- **Numero duplicado:** quando `quoteNumber` ja existe, API devolve conflito com mensagem amigavel (nao erro 500 generico).
+- **Usuarios/perfil:** Master pode redefinir senha (`PUT /users/:id/password`); qualquer usuario pode atualizar nome/e-mail/senha no proprio perfil (`PUT /users/me`).
+- **Exclusao:** apenas **GESTOR** e **MASTER** podem `DELETE` clientes e orcamentos (`clients/routes.ts`, `quotes/routes.ts`).
 - **Listagem de orçamentos:** `GET /quotes` devolve cada orçamento com **`rejectionReason`** quando `status === RECUSADO` (última entrada em `quote_status_history` com `toStatus = RECUSADO` e campo `reason`).
 
 ---
@@ -90,11 +94,13 @@ Or-amento/
 - **`VITE_API_URL`:** URL **pública HTTPS** da API (não `http://127.0.0.1:3001` no build que o browser do utilizador vai executar). Fallback em código: `https://api.example.com` em `src/lib/api.ts`.
 - **Override sem rebuild:** `window.__ORCAMENTO_API_URL__` em `index.html` (ver comentário no ficheiro).
 - **DELETE / POST sem body:** usar `authHeadersBearer` (sem `Content-Type: application/json` vazio) para evitar 400 no Fastify (`App.tsx`).
+- **Cliente no orcamento:** campo de texto livre obrigatorio (nao depende de cadastro manual em aba Clientes).
 - **Inputs de ficheiro:** o CSS global não deve forçar `height`/`padding` em `input[type="file"]`; há botão **“Escolher ficheiros…”** + input escondido (`QuoteFilePickButton` em `QuotesPage.tsx`).
 - **Orçamentos — rascunho vs servidor:** em “Novo orçamento” os anexos são rascunho até **Salvar**; em “Editar” o upload é imediato. O dashboard faz **fetch próprio** a `/clients` e `/quotes` **sem query** para não herdar filtros da página Orçamentos (`DashboardPage.tsx`).
 - **Visualizar orçamento (GESTOR/MASTER):** `QuoteViewerModal.tsx` — modal com dados, imagens/PDF em blob, impressão (`window.print()` + CSS print).
 - **Motivo de reprovação:** tabela e painel mostram textarea só leitura quando `status === RECUSADO` e `rejectionReason` vem da API.
-- **Dashboard:** KPIs distintos para representante (meus clientes, último orçamento por cliente, contagens por status) e para gestor/master (destaque “em análise”, barra de distribuição, grelha por status).
+- **Perfil do usuario:** nova aba **Perfil** para atualizar nome, e-mail e senha no proprio login.
+- **Dashboard:** KPIs para representante e para gestor/master com foco em orcamentos e fila de analise.
 
 ---
 
@@ -121,6 +127,10 @@ Esta lista resume evoluções descritas neste handoff e no código atual (não s
 | Listagem quotes | `rejectionReason` para RECUSADO |
 | Dashboard | Novo layout; dados próprios sem filtros |
 | Visualizador | Modal + PDF/imagem + impressão (GESTOR/MASTER) |
+| Orcamento/cliente | Cliente livre por texto (`clientName`) sem cadastro manual |
+| Validacao salvar | Numero, cliente/contratante, local, pagamento e observacoes obrigatorios |
+| Erro amigavel | Duplicidade de numero de orcamento retorna conflito explicito |
+| Perfil e senhas | Aba Perfil (`/perfil`), `PUT /users/me` e reset de senha por Master |
 
 ---
 
