@@ -1,5 +1,5 @@
 import { FastifyInstance } from "fastify";
-import { UserRole } from "@prisma/client";
+import { MenuPermission, UserRole } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
 
@@ -16,7 +16,7 @@ const updateClientSchema = createClientSchema.partial();
 export async function clientRoutes(app: FastifyInstance) {
   app.get(
     "/",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request) => {
       const user = request.authUser!;
       const search = z
@@ -44,7 +44,7 @@ export async function clientRoutes(app: FastifyInstance) {
 
   app.post(
     "/",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request, reply) => {
       const body = createClientSchema.parse(request.body);
       const user = request.authUser!;
@@ -72,7 +72,7 @@ export async function clientRoutes(app: FastifyInstance) {
 
   app.put(
     "/:id",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request) => {
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
       const body = updateClientSchema.parse(request.body);
@@ -110,7 +110,7 @@ export async function clientRoutes(app: FastifyInstance) {
 
   app.delete(
     "/:id",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request, reply) => {
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
       const user = request.authUser!;
