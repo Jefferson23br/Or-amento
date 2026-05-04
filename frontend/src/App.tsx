@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { API_URL, TOKEN_KEY, authHeaders, authHeadersBearer, fetchQuoteAttachmentUpload } from "./lib/api";
+import { hasMenuPermission, hasUiPermission } from "./lib/permissions";
 import { AppLayout } from "./layout/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { PermissionsPage } from "./pages/PermissionsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { UsersPage } from "./pages/UsersPage";
 import { ErrorDialog } from "./components/ErrorDialog";
-import type { AttachmentType, Client, Quote, QuoteAttachment, UserInfo } from "./types";
+import type {
+  AttachmentType,
+  Client,
+  MenuPermission,
+  Quote,
+  QuoteAttachment,
+  SellerOption,
+  UiPermission,
+  UserInfo,
+} from "./types";
 import { ATTACHMENT_SLOTS, type DraftFilesByType } from "./types";
 
 /** Campos comerciais obrigatorios para salvar orcamento. */
@@ -37,6 +48,7 @@ function hasArteAndOrcamentoAprovadoAnexos(list: QuoteAttachment[]): boolean {
 
 function App() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState("jeffersonlima@jeffersonlima.net.br");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState(localStorage.getItem(TOKEN_KEY) ?? "");
@@ -44,6 +56,7 @@ function App() {
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
+  const [sellerOptions, setSellerOptions] = useState<SellerOption[]>([]);
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
@@ -88,6 +101,22 @@ function App() {
   const [errorModal, setErrorModal] = useState<string | null>(null);
   const headers = useMemo(() => authHeaders(token), [token]);
   const headersBearer = useMemo(() => authHeadersBearer(token), [token]);
+  const canDashboard = hasMenuPermission(user, "DASHBOARD");
+  const canOrcamentos = hasMenuPermission(user, "ORCAMENTOS");
+  const canPerfil = hasMenuPermission(user, "PERFIL");
+  const canUsuarios = hasMenuPermission(user, "USUARIOS");
+  const canPermissoes = hasMenuPermission(user, "PERMISSOES");
+  const canDashboardView = hasUiPermission(user, "DASHBOARD_VIEW");
+  const canFilterCreatedAt = hasUiPermission(user, "ORCAMENTOS_FILTER_CREATED_AT");
+  const canFilterSeller = hasUiPermission(user, "ORCAMENTOS_FILTER_SELLER");
+  const canFilterClient = hasUiPermission(user, "ORCAMENTOS_FILTER_CLIENT");
+  const canFilterDelivery = hasUiPermission(user, "ORCAMENTOS_FILTER_DELIVERY_DEADLINE");
+  const canFilterStatus = hasUiPermission(user, "ORCAMENTOS_FILTER_STATUS");
+  const canListView = hasUiPermission(user, "ORCAMENTOS_LIST_VIEW");
+  const canActionEdit = hasUiPermission(user, "ORCAMENTOS_ACTION_EDIT");
+  const canActionSendAnalysis = hasUiPermission(user, "ORCAMENTOS_ACTION_SEND_ANALYSIS");
+  const canActionChangeStatus = hasUiPermission(user, "ORCAMENTOS_ACTION_CHANGE_STATUS");
+  const canActionDelete = hasUiPermission(user, "ORCAMENTOS_ACTION_DELETE");
 
   async function readApiError(response: Response, fallback: string) {
     try {
@@ -128,22 +157,7 @@ function App() {
   async function loadData() {
     if (!token) return;
     try {
-      const quoteParams = new URLSearchParams();
-      if (filterStatus) quoteParams.set("status", filterStatus);
-      if (filterSeller) quoteParams.set("sellerUserId", filterSeller);
-      if (filterClientId) quoteParams.set("clientId", filterClientId);
-      if (filterCreatedFrom) quoteParams.set("createdFrom", filterCreatedFrom);
-      if (filterCreatedTo) quoteParams.set("createdTo", filterCreatedTo);
-      if (filterDeliveryFrom) quoteParams.set("deliveryFrom", filterDeliveryFrom);
-      if (filterDeliveryTo) quoteParams.set("deliveryTo", filterDeliveryTo);
-      const quoteUrl = `${API_URL}/quotes${quoteParams.toString() ? `?${quoteParams.toString()}` : ""}`;
-
-      const [meRes, clientsRes, quotesRes] = await Promise.all([
-        fetch(`${API_URL}/system/me`, { headers }),
-        // Lista completa para dashboard, orcamentos e filtros; busca na tela Clientes e so local.
-        fetch(`${API_URL}/clients`, { headers }),
-        fetch(quoteUrl, { headers }),
-      ]);
+      const meRes = await fetch(`${API_URL}/system/me`, { headers });
       if (!meRes.ok) {
         if (meRes.status === 401) {
           localStorage.removeItem(TOKEN_KEY);
@@ -157,16 +171,41 @@ function App() {
         }
         return;
       }
-      if (!clientsRes.ok || !quotesRes.ok) {
-        setMessage("Nao foi possivel carregar clientes ou orcamentos.");
-        return;
-      }
       const me = (await meRes.json()) as UserInfo;
       setUser(me);
       setProfileName(me.name ?? "");
       setProfileEmail(me.email ?? "");
+
+      const canReadQuotes = hasMenuPermission(me, "ORCAMENTOS");
+      if (!canReadQuotes) {
+        setClients([]);
+        setQuotes([]);
+        setSellerOptions([]);
+        return;
+      }
+
+      const quoteParams = new URLSearchParams();
+      if (filterStatus) quoteParams.set("status", filterStatus);
+      if (filterSeller) quoteParams.set("sellerUserId", filterSeller);
+      if (filterClientId) quoteParams.set("clientId", filterClientId);
+      if (filterCreatedFrom) quoteParams.set("createdFrom", filterCreatedFrom);
+      if (filterCreatedTo) quoteParams.set("createdTo", filterCreatedTo);
+      if (filterDeliveryFrom) quoteParams.set("deliveryFrom", filterDeliveryFrom);
+      if (filterDeliveryTo) quoteParams.set("deliveryTo", filterDeliveryTo);
+      const quoteUrl = `${API_URL}/quotes${quoteParams.toString() ? `?${quoteParams.toString()}` : ""}`;
+
+      const [clientsRes, quotesRes, sellersRes] = await Promise.all([
+        fetch(`${API_URL}/clients`, { headers }),
+        fetch(quoteUrl, { headers }),
+        fetch(`${API_URL}/users/sellers`, { headers }),
+      ]);
+      if (!clientsRes.ok || !quotesRes.ok || !sellersRes.ok) {
+        setMessage("Nao foi possivel carregar clientes, orcamentos ou representantes.");
+        return;
+      }
       setClients(await clientsRes.json());
       setQuotes(await quotesRes.json());
+      setSellerOptions(await sellersRes.json());
     } catch {
       setMessage("Erro ao carregar dados.");
     }
@@ -269,12 +308,12 @@ function App() {
       setQuotePaymentMethod("");
       setQuoteOrderNotes("");
       setQuoteDeliveryDeadline("");
-      beginEditQuote(created);
-      setMessage(
-        "Orcamento salvo. Os anexos estao abaixo: envie o que faltar ao servidor e use Enviar para analise quando estiver pronto.",
-      );
+      setShowCreateQuotePanel(false);
+      setEditingQuoteId(null);
+      setAttachmentQuoteId("");
+      setQuoteAttachments([]);
+      setMessage("Orcamento salvo com sucesso.");
       await loadData();
-      await loadAttachmentsForQuote(created.id);
     } finally {
       setQuoteWorkspaceBusy(false);
     }
@@ -334,6 +373,25 @@ function App() {
       setQuoteDeliveryDeadline("");
     }
     setShowCreateQuotePanel(!showCreateQuotePanel);
+  }
+
+  function openCreateQuotePanelFromMenu() {
+    cancelEditQuote();
+    setAttachmentQuoteId("");
+    setQuoteAttachments([]);
+    setDraftFilesByType({});
+    setQuoteNumber("");
+    setQuoteClientId("");
+    setQuoteDeliveryLocation("");
+    setQuotePaymentMethod("");
+    setQuoteOrderNotes("");
+    setQuoteDeliveryDeadline("");
+    setShowCreateQuotePanel(true);
+  }
+
+  function closeCreateQuotePanelToList() {
+    cancelEditQuoteAndCloseDocuments();
+    setShowCreateQuotePanel(false);
   }
 
   async function saveEditQuote(event: FormEvent): Promise<boolean> {
@@ -671,6 +729,32 @@ function App() {
     setMessage("Senha do usuario alterada com sucesso.");
   }
 
+  async function updateUserPermissions(id: string, menuPermissions: MenuPermission[]) {
+    const response = await fetch(`${API_URL}/users/${id}/permissions`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ menuPermissions }),
+    });
+    if (!response.ok) {
+      setErrorModal(await readApiError(response, "Nao foi possivel atualizar permissoes do usuario."));
+      return;
+    }
+    await loadUsers();
+  }
+
+  async function updateUserUiPermissions(id: string, uiPermissions: UiPermission[]) {
+    const response = await fetch(`${API_URL}/users/${id}/ui-permissions`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ uiPermissions }),
+    });
+    if (!response.ok) {
+      setErrorModal(await readApiError(response, "Nao foi possivel atualizar permissoes de interface do usuario."));
+      return;
+    }
+    await loadUsers();
+  }
+
   async function saveMyProfile(event: FormEvent) {
     event.preventDefault();
     const payload: Record<string, string> = {
@@ -706,6 +790,7 @@ function App() {
     setUsers([]);
     setClients([]);
     setQuotes([]);
+    setSellerOptions([]);
     setProfileName("");
     setProfileEmail("");
     setProfileCurrentPassword("");
@@ -724,6 +809,17 @@ function App() {
   useEffect(() => {
     void loadAttachmentsForQuote(attachmentQuoteId);
   }, [attachmentQuoteId]);
+
+  useEffect(() => {
+    if (!canOrcamentos) return;
+    if (location.pathname === "/orcamentos/criar") {
+      openCreateQuotePanelFromMenu();
+      return;
+    }
+    if (location.pathname === "/orcamentos" || location.pathname === "/orcamentos/listar") {
+      closeCreateQuotePanelToList();
+    }
+  }, [location.pathname, canOrcamentos]);
 
   if (!token) {
     return (
@@ -745,10 +841,29 @@ function App() {
       <Routes>
         <Route element={<AppLayout user={user} onLogout={logout} />}>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<DashboardPage token={token} user={user} />} />
+          <Route
+            path="/dashboard"
+            element={
+              canDashboard ? (
+                canDashboardView ? (
+                  <DashboardPage token={token} user={user} canReadOrcamentos={canOrcamentos} />
+                ) : (
+                  <section className="card">
+                    <h2>Acesso negado</h2>
+                    <p>Este usuario nao possui permissao para visualizar o Dashboard.</p>
+                  </section>
+                )
+              ) : (
+                <section className="card">
+                  <h2>Acesso negado</h2>
+                  <p>Este usuario nao possui permissao para Dashboard.</p>
+                </section>
+              )
+            }
+          />
           <Route
             path="/perfil"
-            element={
+            element={canPerfil ? (
               <ProfilePage
                 name={profileName}
                 email={profileEmail}
@@ -760,11 +875,20 @@ function App() {
                 onNewPasswordChange={setProfileNewPassword}
                 onSubmit={saveMyProfile}
               />
-            }
+            ) : (
+              <section className="card">
+                <h2>Acesso negado</h2>
+                <p>Este usuario nao possui permissao para Perfil.</p>
+              </section>
+            )}
           />
           <Route
             path="/orcamentos"
-            element={
+            element={<Navigate to="/orcamentos/listar" replace />}
+          />
+          <Route
+            path="/orcamentos/listar"
+            element={canOrcamentos ? (
               <QuotesPage
                 clients={clients}
                 quotes={quotes}
@@ -808,6 +932,7 @@ function App() {
                 filterCreatedFrom={filterCreatedFrom}
                 filterCreatedTo={filterCreatedTo}
                 filterSeller={filterSeller}
+                sellerOptions={sellerOptions}
                 filterClientId={filterClientId}
                 filterDeliveryFrom={filterDeliveryFrom}
                 filterDeliveryTo={filterDeliveryTo}
@@ -827,12 +952,111 @@ function App() {
                 onRemoveDraftFile={removeDraftFile}
                 onUploadAttachment={uploadQuoteAttachment}
                 onDeleteServerAttachment={deleteServerAttachment}
+                canFilterCreatedAt={canFilterCreatedAt}
+                canFilterSeller={canFilterSeller}
+                canFilterClient={canFilterClient}
+                canFilterDelivery={canFilterDelivery}
+                canFilterStatus={canFilterStatus}
+                canListView={canListView}
+                canActionEdit={canActionEdit}
+                canActionSendAnalysis={canActionSendAnalysis}
+                canActionChangeStatus={canActionChangeStatus}
+                canActionDelete={canActionDelete}
               />
-            }
+            ) : (
+              <section className="card">
+                <h2>Acesso negado</h2>
+                <p>Este usuario nao possui permissao para Orcamentos.</p>
+              </section>
+            )}
+          />
+          <Route
+            path="/orcamentos/criar"
+            element={canOrcamentos ? (
+              <QuotesPage
+                clients={clients}
+                quotes={quotes}
+                currentUserRole={user?.role}
+                token={token}
+                showError={setErrorModal}
+                quoteNumber={quoteNumber}
+                quoteClientId={quoteClientId}
+                quoteDeliveryLocation={quoteDeliveryLocation}
+                quotePaymentMethod={quotePaymentMethod}
+                quoteOrderNotes={quoteOrderNotes}
+                quoteDeliveryDeadline={quoteDeliveryDeadline}
+                editingQuoteId={editingQuoteId}
+                editingQuoteNumber={editingQuoteNumber}
+                editingQuoteDeliveryLocation={editingQuoteDeliveryLocation}
+                editingQuotePaymentMethod={editingQuotePaymentMethod}
+                editingQuoteOrderNotes={editingQuoteOrderNotes}
+                editingQuoteDeliveryDeadline={editingQuoteDeliveryDeadline}
+                onQuoteNumberChange={setQuoteNumber}
+                onQuoteClientIdChange={setQuoteClientId}
+                onQuoteDeliveryLocationChange={setQuoteDeliveryLocation}
+                onQuotePaymentMethodChange={setQuotePaymentMethod}
+                onQuoteOrderNotesChange={setQuoteOrderNotes}
+                onQuoteDeliveryDeadlineChange={setQuoteDeliveryDeadline}
+                onEditingQuoteNumberChange={setEditingQuoteNumber}
+                onEditingQuoteDeliveryLocationChange={setEditingQuoteDeliveryLocation}
+                onEditingQuotePaymentMethodChange={setEditingQuotePaymentMethod}
+                onEditingQuoteOrderNotesChange={setEditingQuoteOrderNotes}
+                onEditingQuoteDeliveryDeadlineChange={setEditingQuoteDeliveryDeadline}
+                onCreateQuote={createQuote}
+                onBeginEditQuote={beginEditQuote}
+                onCancelEditQuote={cancelEditQuoteAndCloseDocuments}
+                onSaveEditQuote={saveEditQuote}
+                onSendAnalysis={sendAnalysis}
+                onDeleteQuote={deleteQuote}
+                onApplyStatus={applyQuoteStatus}
+                onSendAnalysisById={sendAnalysisById}
+                showCreatePanel={showCreateQuotePanel}
+                onToggleCreatePanel={toggleCreateQuotePanel}
+                workspaceSubmitting={quoteWorkspaceBusy}
+                filterCreatedFrom={filterCreatedFrom}
+                filterCreatedTo={filterCreatedTo}
+                filterSeller={filterSeller}
+                sellerOptions={sellerOptions}
+                filterClientId={filterClientId}
+                filterDeliveryFrom={filterDeliveryFrom}
+                filterDeliveryTo={filterDeliveryTo}
+                filterStatus={filterStatus}
+                onFilterCreatedFromChange={setFilterCreatedFrom}
+                onFilterCreatedToChange={setFilterCreatedTo}
+                onFilterSellerChange={setFilterSeller}
+                onFilterClientIdChange={setFilterClientId}
+                onFilterDeliveryFromChange={setFilterDeliveryFrom}
+                onFilterDeliveryToChange={setFilterDeliveryTo}
+                onFilterStatusChange={setFilterStatus}
+                onApplyFilters={loadData}
+                attachmentQuoteId={attachmentQuoteId}
+                quoteAttachments={quoteAttachments}
+                draftFilesByType={draftFilesByType}
+                onAddDraftFiles={addDraftFiles}
+                onRemoveDraftFile={removeDraftFile}
+                onUploadAttachment={uploadQuoteAttachment}
+                onDeleteServerAttachment={deleteServerAttachment}
+                canFilterCreatedAt={canFilterCreatedAt}
+                canFilterSeller={canFilterSeller}
+                canFilterClient={canFilterClient}
+                canFilterDelivery={canFilterDelivery}
+                canFilterStatus={canFilterStatus}
+                canListView={canListView}
+                canActionEdit={canActionEdit}
+                canActionSendAnalysis={canActionSendAnalysis}
+                canActionChangeStatus={canActionChangeStatus}
+                canActionDelete={canActionDelete}
+              />
+            ) : (
+              <section className="card">
+                <h2>Acesso negado</h2>
+                <p>Este usuario nao possui permissao para Orcamentos.</p>
+              </section>
+            )}
           />
           <Route
             path="/usuarios"
-            element={
+            element={canUsuarios ? (
               <UsersPage
                 users={users}
                 currentUserRole={user?.role}
@@ -849,6 +1073,29 @@ function App() {
                 onToggleActive={toggleUserActive}
                 onResetPassword={resetUserPassword}
               />
+            ) : (
+              <section className="card">
+                <h2>Acesso negado</h2>
+                <p>Este usuario nao possui permissao para Usuarios.</p>
+              </section>
+            )}
+          />
+          <Route
+            path="/permissoes"
+            element={
+              canPermissoes ? (
+                <PermissionsPage
+                  users={users}
+                  currentUserRole={user?.role}
+                  onUpdatePermissions={updateUserPermissions}
+                  onUpdateUiPermissions={updateUserUiPermissions}
+                />
+              ) : (
+                <section className="card">
+                  <h2>Acesso negado</h2>
+                  <p>Este usuario nao possui permissao para Permissoes.</p>
+                </section>
+              )
             }
           />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
