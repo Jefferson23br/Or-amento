@@ -85,12 +85,14 @@ Or-amento/
 - **Usuarios/perfil:** Master pode redefinir senha (`PUT /users/:id/password`); qualquer usuario pode atualizar nome/e-mail/senha no proprio perfil (`PUT /users/me`).
 - **Exclusao:** apenas **GESTOR** e **MASTER** podem `DELETE` clientes e orcamentos (`clients/routes.ts`, `quotes/routes.ts`).
 - **Listagem de orçamentos:** `GET /quotes` devolve cada orçamento com **`rejectionReason`** quando `status === RECUSADO` (última entrada em `quote_status_history` com `toStatus = RECUSADO` e campo `reason`).
+- **TypeScript (IDE / build):** `backend/tsconfig.json` **não** usa `compilerOptions.types: ["node"]`; os tipos do Node vêm de `@types/node` após `npm install`. O script `npm run build` executa `tsc` e exige **devDependencies** instaladas. Na VPS, não correr `npm install --omit=dev` **antes** de `npm run build` (ver guia de deploy).
 
 ---
 
 ## 5. Frontend (resumo técnico)
 
 - **Build:** `npm run build` em `frontend/` gera `dist/`.
+- **Tipos Vite:** `src/vite-env.d.ts` contém `/// <reference types="vite/client" />` (tipos de `import.meta.env` e imports de recursos). Evitar `types: ["vite/client"]` isolado no `tsconfig.app.json` para não gerar erro de “Cannot find type definition file” quando `node_modules` ainda não existe.
 - **`VITE_API_URL`:** URL **pública HTTPS** da API (não `http://127.0.0.1:3001` no build que o browser do utilizador vai executar). Fallback em código: `https://api.example.com` em `src/lib/api.ts`.
 - **Override sem rebuild:** `window.__ORCAMENTO_API_URL__` em `index.html` (ver comentário no ficheiro).
 - **DELETE / POST sem body:** usar `authHeadersBearer` (sem `Content-Type: application/json` vazio) para evitar 400 no Fastify (`App.tsx`).
@@ -131,6 +133,7 @@ Esta lista resume evoluções descritas neste handoff e no código atual (não s
 | Validacao salvar | Numero, cliente/contratante, local, pagamento e observacoes obrigatorios |
 | Erro amigavel | Duplicidade de numero de orcamento retorna conflito explicito |
 | Perfil e senhas | Aba Perfil (`/perfil`), `PUT /users/me` e reset de senha por Master |
+| TypeScript / tooling | `vite-env.d.ts`; sem `types` forçados no tsconfig que dependam só do JSON; build backend na VPS com `npm install` completo antes de `tsc` |
 
 ---
 
@@ -139,6 +142,7 @@ Esta lista resume evoluções descritas neste handoff e no código atual (não s
 - [ ] Node.js LTS instalado.
 - [ ] `cd backend && npm install && npx prisma generate` (e migrar se necessário).
 - [ ] `cd frontend && npm install`.
+- [ ] Se o editor mostrar erros em `tsconfig` (“Cannot find type definition file for …”), confirmar que `npm install` correu nas duas pastas e recarregar a janela do editor se necessário.
 - [ ] Copiar `.env` / `.env.example` e preencher segredos.
 - [ ] `npm run dev` no backend e no frontend (portas conforme `package.json`).
 - [ ] Ler `03-changelog.md` e preencher o template no fim **deste** ficheiro com o que mudou hoje.
