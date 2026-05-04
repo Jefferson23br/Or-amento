@@ -13,8 +13,8 @@ export function AppLayout({ user, onLogout }: Props) {
         <h2>Orcamento</h2>
         <nav>
           <NavLink to="/dashboard">Dashboard</NavLink>
-          <NavLink to="/clientes">Clientes</NavLink>
           <NavLink to="/orcamentos">Orcamentos</NavLink>
+          <NavLink to="/perfil">Perfil</NavLink>
           <NavLink to="/usuarios">Usuarios</NavLink>
         </nav>
       </aside>
