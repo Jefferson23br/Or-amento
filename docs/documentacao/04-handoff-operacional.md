@@ -52,6 +52,11 @@ Garantir continuidade do projeto entre dois computadores usando Cursor, sem depe
 - Integrar modulo de orcamentos no frontend com formulario completo e status.
 - Publicar frontend final no host e ajustar CORS para dominio definitivo.
 
+## Nota rapida (TypeScript / ambiente)
+
+- Apos clonar ou copiar o projeto, correr `npm install` em `backend/` e em `frontend/` antes de confiar nos diagnostics do editor sobre `tsconfig`.
+- Detalhes: `documentacao/03-changelog.md` (entrada 2026-05-04 TypeScript) e `documentacao/01-deploy-producao-vps-hostinger.md` (secção build na VPS).
+
 ## Template rapido para nova passagem de contexto
 
 ```text
