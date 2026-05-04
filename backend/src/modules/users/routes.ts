@@ -1,8 +1,14 @@
 import { FastifyInstance } from "fastify";
-import { UserRole } from "@prisma/client";
+import { MenuPermission, UiPermission, UserRole } from "@prisma/client";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "../../lib/prisma";
+import {
+  ALL_MENU_PERMISSIONS,
+  ALL_UI_PERMISSIONS,
+  defaultPermissionsByRole,
+  defaultUiPermissionsByRole,
+} from "../../lib/permissions";
 
 const createUserSchema = z.object({
   name: z.string().min(3),
@@ -23,6 +29,14 @@ const updateUserPasswordSchema = z.object({
   password: z.string().min(6),
 });
 
+const updateUserPermissionsSchema = z.object({
+  menuPermissions: z.array(z.nativeEnum(MenuPermission)),
+});
+
+const updateUserUiPermissionsSchema = z.object({
+  uiPermissions: z.array(z.nativeEnum(UiPermission)),
+});
+
 const updateMyProfileSchema = z
   .object({
     name: z.string().min(3).optional(),
@@ -40,7 +54,28 @@ const updateMyProfileSchema = z
   );
 
 export async function userRoutes(app: FastifyInstance) {
-  app.put("/me", { preHandler: [app.authenticate] }, async (request) => {
+  app.get(
+    "/sellers",
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
+    async (request) => {
+      const actor = request.authUser!;
+      if (actor.role === UserRole.REPRESENTANTE) {
+        const me = await prisma.user.findUnique({
+          where: { id: actor.sub },
+          select: { id: true, name: true, email: true },
+        });
+        return me ? [me] : [];
+      }
+
+      return prisma.user.findMany({
+        where: { active: true, role: UserRole.REPRESENTANTE },
+        orderBy: { name: "asc" },
+        select: { id: true, name: true, email: true },
+      });
+    },
+  );
+
+  app.put("/me", { preHandler: [app.authorizeMenuPermission(MenuPermission.PERFIL)] }, async (request) => {
     const body = updateMyProfileSchema.parse(request.body);
     const actor = request.authUser!;
 
@@ -78,6 +113,8 @@ export async function userRoutes(app: FastifyInstance) {
         email: true,
         role: true,
         active: true,
+        menuPermissions: true,
+        uiPermissions: true,
         createdAt: true,
       },
     });
@@ -97,7 +134,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.get(
     "/",
-    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.USUARIOS)] },
     async () => {
       return prisma.user.findMany({
         orderBy: { createdAt: "desc" },
@@ -107,6 +144,8 @@ export async function userRoutes(app: FastifyInstance) {
           email: true,
           role: true,
           active: true,
+          menuPermissions: true,
+          uiPermissions: true,
           createdAt: true,
         },
       });
@@ -115,7 +154,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.post(
     "/",
-    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.USUARIOS)] },
     async (request, reply) => {
       const body = createUserSchema.parse(request.body);
       const actor = request.authUser!;
@@ -131,6 +170,8 @@ export async function userRoutes(app: FastifyInstance) {
           email: body.email,
           passwordHash,
           role: body.role,
+          menuPermissions: defaultPermissionsByRole(body.role),
+          uiPermissions: defaultUiPermissionsByRole(body.role),
         },
         select: {
           id: true,
@@ -138,6 +179,8 @@ export async function userRoutes(app: FastifyInstance) {
           email: true,
           role: true,
           active: true,
+          menuPermissions: true,
+          uiPermissions: true,
           createdAt: true,
         },
       });
@@ -158,7 +201,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.put(
     "/:id/role",
-    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.USUARIOS)] },
     async (request) => {
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
       const body = updateRoleSchema.parse(request.body);
@@ -171,13 +214,19 @@ export async function userRoutes(app: FastifyInstance) {
 
       const updated = await prisma.user.update({
         where: { id: params.id },
-        data: { role: body.role },
+        data: {
+          role: body.role,
+          menuPermissions: body.role === UserRole.MASTER ? ALL_MENU_PERMISSIONS : undefined,
+          uiPermissions: body.role === UserRole.MASTER ? ALL_UI_PERMISSIONS : undefined,
+        },
         select: {
           id: true,
           name: true,
           email: true,
           role: true,
           active: true,
+          menuPermissions: true,
+          uiPermissions: true,
           createdAt: true,
         },
       });
@@ -200,7 +249,7 @@ export async function userRoutes(app: FastifyInstance) {
 
   app.put(
     "/:id/active",
-    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.USUARIOS)] },
     async (request) => {
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
       const body = updateActiveSchema.parse(request.body);
@@ -223,6 +272,8 @@ export async function userRoutes(app: FastifyInstance) {
           email: true,
           role: true,
           active: true,
+          menuPermissions: true,
+          uiPermissions: true,
           createdAt: true,
         },
       });
@@ -244,8 +295,126 @@ export async function userRoutes(app: FastifyInstance) {
   );
 
   app.put(
+    "/:id/permissions",
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.PERMISSOES)] },
+    async (request) => {
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+      const body = updateUserPermissionsSchema.parse(request.body);
+      const actor = request.authUser!;
+
+      const current = await prisma.user.findUnique({ where: { id: params.id } });
+      if (!current) {
+        throw app.httpErrors.notFound("Usuario nao encontrado.");
+      }
+      if (current.role === UserRole.MASTER) {
+        return prisma.user.findUniqueOrThrow({
+          where: { id: current.id },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            active: true,
+            menuPermissions: true,
+            uiPermissions: true,
+            createdAt: true,
+          },
+        });
+      }
+
+      const updated = await prisma.user.update({
+        where: { id: params.id },
+        data: { menuPermissions: body.menuPermissions },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          active: true,
+          menuPermissions: true,
+          uiPermissions: true,
+          createdAt: true,
+        },
+      });
+
+      await prisma.systemLog.create({
+        data: {
+          eventType: "USER_PERMISSIONS_UPDATED",
+          entity: "user",
+          entityId: updated.id,
+          description: `Permissoes de menu de ${updated.email} atualizadas`,
+          beforeData: { menuPermissions: current.menuPermissions },
+          afterData: { menuPermissions: updated.menuPermissions },
+          actorUserId: actor.sub,
+        },
+      });
+
+      return updated;
+    },
+  );
+
+  app.put(
+    "/:id/ui-permissions",
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.PERMISSOES)] },
+    async (request) => {
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+      const body = updateUserUiPermissionsSchema.parse(request.body);
+      const actor = request.authUser!;
+
+      const current = await prisma.user.findUnique({ where: { id: params.id } });
+      if (!current) {
+        throw app.httpErrors.notFound("Usuario nao encontrado.");
+      }
+      if (current.role === UserRole.MASTER) {
+        return prisma.user.findUniqueOrThrow({
+          where: { id: current.id },
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            active: true,
+            menuPermissions: true,
+            uiPermissions: true,
+            createdAt: true,
+          },
+        });
+      }
+
+      const updated = await prisma.user.update({
+        where: { id: params.id },
+        data: { uiPermissions: body.uiPermissions },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          active: true,
+          menuPermissions: true,
+          uiPermissions: true,
+          createdAt: true,
+        },
+      });
+
+      await prisma.systemLog.create({
+        data: {
+          eventType: "USER_UI_PERMISSIONS_UPDATED",
+          entity: "user",
+          entityId: updated.id,
+          description: `Permissoes de interface de ${updated.email} atualizadas`,
+          beforeData: { uiPermissions: current.uiPermissions },
+          afterData: { uiPermissions: updated.uiPermissions },
+          actorUserId: actor.sub,
+        },
+      });
+
+      return updated;
+    },
+  );
+
+  app.put(
     "/:id/password",
-    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    { preHandler: [app.authorizeRoles([UserRole.MASTER]), app.authorizeMenuPermission(MenuPermission.USUARIOS)] },
     async (request) => {
       const params = z.object({ id: z.string().uuid() }).parse(request.params);
       const body = updateUserPasswordSchema.parse(request.body);
