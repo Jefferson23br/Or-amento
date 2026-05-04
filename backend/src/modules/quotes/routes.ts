@@ -1,4 +1,12 @@
-import { AttachmentType, Prisma, QuoteStatus, UserRole, type QuoteAttachment } from "@prisma/client";
+import {
+  AttachmentType,
+  MenuPermission,
+  Prisma,
+  QuoteStatus,
+  UiPermission,
+  UserRole,
+  type QuoteAttachment,
+} from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
@@ -6,6 +14,7 @@ import { access, constants } from "fs/promises";
 import { z } from "zod";
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
+import { hasUiPermission } from "../../lib/permissions";
 import { resolveUploadFilePath, saveMultipartToQuoteDir } from "../../lib/save-upload";
 
 function attachmentDownloadUrl(quoteId: string, attachmentId: string): string {
@@ -163,6 +172,14 @@ async function resolveClientIdForQuoteInput(input: {
   return created.id;
 }
 
+async function getActorPermissions(userId: string) {
+  const actor = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { role: true, uiPermissions: true },
+  });
+  return actor;
+}
+
 /** Upload multipart canónico (rota curta). Alias: POST /:id/attachments/upload */
 export async function postQuoteMultipartUpload(
   app: FastifyInstance,
@@ -264,19 +281,21 @@ export async function postQuoteMultipartUpload(
 }
 
 export async function quoteRoutes(app: FastifyInstance) {
-  app.get("/:id/upload", { preHandler: [app.authenticate] }, async () => ({
+  app.get("/:id/upload", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async () => ({
     ok: true,
     post: "multipart/form-data",
     fields: ["attachmentType (antes do file)", "file"],
     paths: ["POST /quotes/:id/upload (canonico)", "POST /quotes/:id/attachments/upload (legado)"],
   }));
 
-  app.post("/:id/upload", { preHandler: [app.authenticate] }, async (request, reply) =>
+  app.post("/:id/upload", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) =>
     postQuoteMultipartUpload(app, request, reply),
   );
 
-  app.get("/", { preHandler: [app.authenticate] }, async (request) => {
+  app.get("/", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request) => {
     const user = request.authUser!;
+    const actor = await getActorPermissions(user.sub);
+    if (!actor) throw app.httpErrors.unauthorized("Usuario nao encontrado.");
     const query = z
       .object({
         status: z.nativeEnum(QuoteStatus).optional(),
@@ -289,8 +308,34 @@ export async function quoteRoutes(app: FastifyInstance) {
       })
       .parse(request.query);
 
+    const canFilterCreated = hasUiPermission(
+      actor.role,
+      actor.uiPermissions,
+      UiPermission.ORCAMENTOS_FILTER_CREATED_AT,
+    );
+    const canFilterSeller = hasUiPermission(
+      actor.role,
+      actor.uiPermissions,
+      UiPermission.ORCAMENTOS_FILTER_SELLER,
+    );
+    const canFilterClient = hasUiPermission(
+      actor.role,
+      actor.uiPermissions,
+      UiPermission.ORCAMENTOS_FILTER_CLIENT,
+    );
+    const canFilterDelivery = hasUiPermission(
+      actor.role,
+      actor.uiPermissions,
+      UiPermission.ORCAMENTOS_FILTER_DELIVERY_DEADLINE,
+    );
+    const canFilterStatus = hasUiPermission(
+      actor.role,
+      actor.uiPermissions,
+      UiPermission.ORCAMENTOS_FILTER_STATUS,
+    );
+
     const createdAtFilter =
-      query.createdFrom || query.createdTo
+      canFilterCreated && (query.createdFrom || query.createdTo)
         ? {
             gte: query.createdFrom ? new Date(`${query.createdFrom}T00:00:00`) : undefined,
             lte: query.createdTo ? new Date(`${query.createdTo}T23:59:59`) : undefined,
@@ -298,7 +343,7 @@ export async function quoteRoutes(app: FastifyInstance) {
         : undefined;
 
     const deliveryDeadlineFilter =
-      query.deliveryFrom || query.deliveryTo
+      canFilterDelivery && (query.deliveryFrom || query.deliveryTo)
         ? {
             gte: query.deliveryFrom ? new Date(`${query.deliveryFrom}T00:00:00`) : undefined,
             lte: query.deliveryTo ? new Date(`${query.deliveryTo}T23:59:59`) : undefined,
@@ -310,16 +355,16 @@ export async function quoteRoutes(app: FastifyInstance) {
         ? {
             sellerUserId: user.sub,
             deletedAt: null,
-            status: query.status,
-            clientId: query.clientId,
+            status: canFilterStatus ? query.status : undefined,
+            clientId: canFilterClient ? query.clientId : undefined,
             createdAt: createdAtFilter,
             deliveryDeadline: deliveryDeadlineFilter,
           }
         : {
-            sellerUserId: query.sellerUserId,
+            sellerUserId: canFilterSeller ? query.sellerUserId : undefined,
             deletedAt: null,
-            status: query.status,
-            clientId: query.clientId,
+            status: canFilterStatus ? query.status : undefined,
+            clientId: canFilterClient ? query.clientId : undefined,
             createdAt: createdAtFilter,
             deliveryDeadline: deliveryDeadlineFilter,
           };
@@ -347,7 +392,7 @@ export async function quoteRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post("/", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post("/", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
     const body = createQuoteSchema.parse(request.body);
     const user = request.authUser!;
 
@@ -407,10 +452,15 @@ export async function quoteRoutes(app: FastifyInstance) {
     return reply.code(201).send(quote);
   });
 
-  app.put("/:id", { preHandler: [app.authenticate] }, async (request) => {
+  app.put("/:id", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const body = updateQuoteSchema.parse(request.body);
     const user = request.authUser!;
+    const actor = await getActorPermissions(user.sub);
+    if (!actor) throw app.httpErrors.unauthorized("Usuario nao encontrado.");
+    if (!hasUiPermission(actor.role, actor.uiPermissions, UiPermission.ORCAMENTOS_ACTION_EDIT)) {
+      throw app.httpErrors.forbidden("Sem permissao para editar orcamentos.");
+    }
 
     const current = await prisma.quote.findUnique({ where: { id: params.id } });
     if (!current || current.deletedAt) {
@@ -493,9 +543,14 @@ export async function quoteRoutes(app: FastifyInstance) {
     }
   });
 
-  app.delete("/:id", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.delete("/:id", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const user = request.authUser!;
+    const actor = await getActorPermissions(user.sub);
+    if (!actor) throw app.httpErrors.unauthorized("Usuario nao encontrado.");
+    if (!hasUiPermission(actor.role, actor.uiPermissions, UiPermission.ORCAMENTOS_ACTION_DELETE)) {
+      throw app.httpErrors.forbidden("Sem permissao para excluir orcamentos.");
+    }
 
     const current = await prisma.quote.findUnique({ where: { id: params.id } });
     if (!current || current.deletedAt) {
@@ -513,9 +568,14 @@ export async function quoteRoutes(app: FastifyInstance) {
     return reply.code(204).send();
   });
 
-  app.post("/:id/send-analysis", { preHandler: [app.authenticate] }, async (request) => {
+  app.post("/:id/send-analysis", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const user = request.authUser!;
+    const actor = await getActorPermissions(user.sub);
+    if (!actor) throw app.httpErrors.unauthorized("Usuario nao encontrado.");
+    if (!hasUiPermission(actor.role, actor.uiPermissions, UiPermission.ORCAMENTOS_ACTION_SEND_ANALYSIS)) {
+      throw app.httpErrors.forbidden("Sem permissao para enviar em analise.");
+    }
 
     const current = await prisma.quote.findUnique({ where: { id: params.id } });
     if (!current || current.deletedAt) {
@@ -550,10 +610,15 @@ export async function quoteRoutes(app: FastifyInstance) {
     return updated;
   });
 
-  app.post("/:id/status", { preHandler: [app.authenticate] }, async (request) => {
+  app.post("/:id/status", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const body = statusChangeSchema.parse(request.body);
     const user = request.authUser!;
+    const actor = await getActorPermissions(user.sub);
+    if (!actor) throw app.httpErrors.unauthorized("Usuario nao encontrado.");
+    if (!hasUiPermission(actor.role, actor.uiPermissions, UiPermission.ORCAMENTOS_ACTION_CHANGE_STATUS)) {
+      throw app.httpErrors.forbidden("Sem permissao para alterar status.");
+    }
 
     if (user.role === UserRole.REPRESENTANTE) {
       throw app.httpErrors.forbidden("Representante nao pode alterar status diretamente.");
@@ -613,7 +678,7 @@ export async function quoteRoutes(app: FastifyInstance) {
 
   app.get(
     "/:id/attachments/:attachmentId/file",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request, reply) => {
       const params = z
         .object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
@@ -650,7 +715,7 @@ export async function quoteRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get("/:id/attachments", { preHandler: [app.authenticate] }, async (request) => {
+  app.get("/:id/attachments", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const user = request.authUser!;
     const current = await prisma.quote.findUnique({ where: { id: params.id } });
@@ -670,7 +735,7 @@ export async function quoteRoutes(app: FastifyInstance) {
 
   app.delete(
     "/:id/attachments/:attachmentId",
-    { preHandler: [app.authenticate] },
+    { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] },
     async (request, reply) => {
       const params = z
         .object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
@@ -710,17 +775,17 @@ export async function quoteRoutes(app: FastifyInstance) {
   );
 
   /** Legado / clientes antigos — mesmo handler que POST /:id/upload */
-  app.get("/:id/attachments/upload", { preHandler: [app.authenticate] }, async () => ({
+  app.get("/:id/attachments/upload", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async () => ({
     ok: true,
     prefer: "GET /quotes/:id/upload",
     post: "Use POST /quotes/:id/upload (canonico) ou POST .../attachments/upload",
   }));
 
-  app.post("/:id/attachments/upload", { preHandler: [app.authenticate] }, async (request, reply) =>
+  app.post("/:id/attachments/upload", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) =>
     postQuoteMultipartUpload(app, request, reply),
   );
 
-  app.post("/:id/attachments", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post("/:id/attachments", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
     const params = z.object({ id: z.string().uuid() }).parse(request.params);
     const body = z
       .object({
