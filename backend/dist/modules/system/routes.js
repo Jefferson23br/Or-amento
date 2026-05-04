@@ -12,7 +12,15 @@ async function systemRoutes(app) {
     }, async (request) => {
         const user = await prisma_1.prisma.user.findUnique({
             where: { id: request.authUser.sub },
-            select: { id: true, name: true, email: true, role: true, active: true },
+            select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                active: true,
+                menuPermissions: true,
+                uiPermissions: true,
+            },
         });
         if (!user) {
             throw app.httpErrors.notFound("Usuario nao encontrado.");
