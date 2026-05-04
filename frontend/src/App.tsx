@@ -3,26 +3,28 @@ import type { FormEvent } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { API_URL, TOKEN_KEY, authHeaders, authHeadersBearer, fetchQuoteAttachmentUpload } from "./lib/api";
 import { AppLayout } from "./layout/AppLayout";
-import { ClientsPage } from "./pages/ClientsPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { QuotesPage } from "./pages/QuotesPage";
 import { UsersPage } from "./pages/UsersPage";
 import { ErrorDialog } from "./components/ErrorDialog";
 import type { AttachmentType, Client, Quote, QuoteAttachment, UserInfo } from "./types";
 import { ATTACHMENT_SLOTS, type DraftFilesByType } from "./types";
 
-/** Campos comerciais obrigatórios (observações são opcionais). */
+/** Campos comerciais obrigatorios para salvar orcamento. */
 function validateQuoteComercialCore(q: {
   quoteNumber?: string;
-  clientId?: string;
+  clientName?: string;
   deliveryLocation?: string;
   paymentMethod?: string;
+  orderNotes?: string;
 }): string | null {
   if (!q.quoteNumber?.trim()) return "Preencha o N. do orcamento.";
-  if (!q.clientId?.trim()) return "Selecione o cliente.";
+  if (!q.clientName?.trim()) return "Preencha o cliente/contratante.";
   if (!q.deliveryLocation?.trim()) return "Preencha o local de entrega.";
   if (!q.paymentMethod?.trim()) return "Preencha a forma de pagamento.";
+  if (!q.orderNotes?.trim()) return "Preencha as observacoes.";
   return null;
 }
 
@@ -42,18 +44,14 @@ function App() {
   const [users, setUsers] = useState<UserInfo[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [quotes, setQuotes] = useState<Quote[]>([]);
-  const [clientName, setClientName] = useState("");
-  const [clientEmail, setClientEmail] = useState("");
-  const [clientPhone, setClientPhone] = useState("");
-  const [clientSearch, setClientSearch] = useState("");
-  const [editingClientId, setEditingClientId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState("");
-  const [editingEmail, setEditingEmail] = useState("");
-  const [editingPhone, setEditingPhone] = useState("");
   const [newUserName, setNewUserName] = useState("");
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [newUserRole, setNewUserRole] = useState<UserInfo["role"]>("REPRESENTANTE");
+  const [profileName, setProfileName] = useState("");
+  const [profileEmail, setProfileEmail] = useState("");
+  const [profileCurrentPassword, setProfileCurrentPassword] = useState("");
+  const [profileNewPassword, setProfileNewPassword] = useState("");
   const [quoteNumber, setQuoteNumber] = useState("");
   const [quoteClientId, setQuoteClientId] = useState("");
   const [quoteDeliveryLocation, setQuoteDeliveryLocation] = useState("");
@@ -118,6 +116,8 @@ function App() {
       setToken(data.token);
       localStorage.setItem(TOKEN_KEY, data.token);
       setUser(data.user);
+      setProfileName(data.user.name ?? "");
+      setProfileEmail(data.user.email ?? "");
       setMessage("");
       navigate("/dashboard", { replace: true });
     } catch {
@@ -161,7 +161,10 @@ function App() {
         setMessage("Nao foi possivel carregar clientes ou orcamentos.");
         return;
       }
-      setUser(await meRes.json());
+      const me = (await meRes.json()) as UserInfo;
+      setUser(me);
+      setProfileName(me.name ?? "");
+      setProfileEmail(me.email ?? "");
       setClients(await clientsRes.json());
       setQuotes(await quotesRes.json());
     } catch {
@@ -175,62 +178,6 @@ function App() {
     if (response.ok) {
       setUsers(await response.json());
     }
-  }
-
-  async function createClient(event: FormEvent) {
-    event.preventDefault();
-    const response = await fetch(`${API_URL}/clients`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ name: clientName, email: clientEmail || undefined, phone: clientPhone || undefined }),
-    });
-    if (!response.ok) {
-      setMessage("Nao foi possivel criar cliente.");
-      return;
-    }
-    setClientName("");
-    setClientEmail("");
-    setClientPhone("");
-    await loadData();
-  }
-
-  function beginEdit(client: Client) {
-    setEditingClientId(client.id);
-    setEditingName(client.name);
-    setEditingEmail(client.email ?? "");
-    setEditingPhone(client.phone ?? "");
-  }
-  function cancelEdit() {
-    setEditingClientId(null);
-    setEditingName("");
-    setEditingEmail("");
-    setEditingPhone("");
-  }
-
-  async function saveEdit(event: FormEvent) {
-    event.preventDefault();
-    if (!editingClientId) return;
-    const response = await fetch(`${API_URL}/clients/${editingClientId}`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify({ name: editingName, email: editingEmail || undefined, phone: editingPhone || undefined }),
-    });
-    if (!response.ok) {
-      setMessage("Nao foi possivel editar cliente.");
-      return;
-    }
-    cancelEdit();
-    await loadData();
-  }
-
-  async function deleteClient(client: Client) {
-    if (!window.confirm(`Excluir cliente ${client.name}?`)) return;
-    const response = await fetch(`${API_URL}/clients/${client.id}`, { method: "DELETE", headers: headersBearer });
-    if (!response.ok) {
-      setErrorModal(await readApiError(response, "Nao foi possivel excluir cliente."));
-      return;
-    }
-    await loadData();
   }
 
   async function createUser(event: FormEvent) {
@@ -260,9 +207,10 @@ function App() {
     event.preventDefault();
     const missing = validateQuoteComercialCore({
       quoteNumber,
-      clientId: quoteClientId,
+      clientName: quoteClientId,
       deliveryLocation: quoteDeliveryLocation,
       paymentMethod: quotePaymentMethod,
+      orderNotes: quoteOrderNotes,
     });
     if (missing) {
       setErrorModal(missing);
@@ -280,7 +228,7 @@ function App() {
         headers,
         body: JSON.stringify({
           quoteNumber: quoteNumber.trim(),
-          clientId: quoteClientId,
+          clientName: quoteClientId.trim(),
           ...comercial,
           ...(user?.role === "REPRESENTANTE"
             ? {}
@@ -335,7 +283,7 @@ function App() {
   function beginEditQuote(quote: Quote) {
     setShowCreateQuotePanel(true);
     setEditingQuoteId(quote.id);
-    setQuoteClientId(quote.clientId ?? "");
+    setQuoteClientId(quote.client?.name ?? "");
     setEditingQuoteNumber(quote.quoteNumber);
     setEditingQuoteDeliveryLocation(quote.deliveryLocation ?? "");
     setEditingQuotePaymentMethod(quote.paymentMethod ?? "");
@@ -395,9 +343,10 @@ function App() {
 
     const missing = validateQuoteComercialCore({
       quoteNumber: editingQuoteNumber,
-      clientId: quoteClientId,
+      clientName: quoteClientId,
       deliveryLocation: editingQuoteDeliveryLocation,
       paymentMethod: editingQuotePaymentMethod,
+      orderNotes: editingQuoteOrderNotes,
     });
     if (missing) {
       setErrorModal(missing);
@@ -431,6 +380,7 @@ function App() {
         headers,
         body: JSON.stringify({
           quoteNumber: editingQuoteNumber.trim(),
+          clientName: quoteClientId.trim(),
           ...comercial,
           ...(user?.role === "REPRESENTANTE"
             ? {}
@@ -458,9 +408,10 @@ function App() {
   async function sendAnalysis(quote: Quote) {
     const missing = validateQuoteComercialCore({
       quoteNumber: quote.quoteNumber,
-      clientId: quote.clientId,
+      clientName: quote.client?.name,
       deliveryLocation: quote.deliveryLocation,
       paymentMethod: quote.paymentMethod,
+      orderNotes: quote.orderNotes,
     });
     if (missing) {
       setErrorModal(`${missing} Edite o orcamento antes de enviar.`);
@@ -633,9 +584,10 @@ function App() {
     }
     const missing = validateQuoteComercialCore({
       quoteNumber: quote.quoteNumber,
-      clientId: quote.clientId,
+      clientName: quote.client?.name,
       deliveryLocation: quote.deliveryLocation,
       paymentMethod: quote.paymentMethod,
+      orderNotes: quote.orderNotes,
     });
     if (missing) {
       setErrorModal(`${missing} Corrija os dados e guarde antes de enviar.`);
@@ -701,6 +653,52 @@ function App() {
     await loadUsers();
   }
 
+  async function resetUserPassword(id: string) {
+    const newPassword = window.prompt("Digite a nova senha (minimo 6 caracteres):", "") ?? "";
+    if (newPassword.trim().length < 6) {
+      setErrorModal("Senha invalida. Minimo de 6 caracteres.");
+      return;
+    }
+    const response = await fetch(`${API_URL}/users/${id}/password`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ password: newPassword.trim() }),
+    });
+    if (!response.ok) {
+      setErrorModal(await readApiError(response, "Nao foi possivel redefinir senha do usuario."));
+      return;
+    }
+    setMessage("Senha do usuario alterada com sucesso.");
+  }
+
+  async function saveMyProfile(event: FormEvent) {
+    event.preventDefault();
+    const payload: Record<string, string> = {
+      name: profileName.trim(),
+      email: profileEmail.trim(),
+    };
+    if (profileNewPassword.trim()) {
+      payload.currentPassword = profileCurrentPassword;
+      payload.newPassword = profileNewPassword;
+    }
+    const response = await fetch(`${API_URL}/users/me`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      setErrorModal(await readApiError(response, "Nao foi possivel atualizar perfil."));
+      return;
+    }
+    const me = (await response.json()) as UserInfo;
+    setUser(me);
+    setProfileName(me.name);
+    setProfileEmail(me.email);
+    setProfileCurrentPassword("");
+    setProfileNewPassword("");
+    setMessage("Perfil atualizado com sucesso.");
+  }
+
   function logout() {
     localStorage.removeItem(TOKEN_KEY);
     setToken("");
@@ -708,6 +706,10 @@ function App() {
     setUsers([]);
     setClients([]);
     setQuotes([]);
+    setProfileName("");
+    setProfileEmail("");
+    setProfileCurrentPassword("");
+    setProfileNewPassword("");
     cancelEditQuoteAndCloseDocuments();
   }
 
@@ -745,31 +747,18 @@ function App() {
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage token={token} user={user} />} />
           <Route
-            path="/clientes"
+            path="/perfil"
             element={
-              <ClientsPage
-                currentUserRole={user?.role}
-                clients={clients}
-                clientName={clientName}
-                clientEmail={clientEmail}
-                clientPhone={clientPhone}
-                clientSearch={clientSearch}
-                editingClientId={editingClientId}
-                editingName={editingName}
-                editingEmail={editingEmail}
-                editingPhone={editingPhone}
-                setClientName={setClientName}
-                setClientEmail={setClientEmail}
-                setClientPhone={setClientPhone}
-                setClientSearch={setClientSearch}
-                setEditingName={setEditingName}
-                setEditingEmail={setEditingEmail}
-                setEditingPhone={setEditingPhone}
-                createClient={createClient}
-                beginEdit={beginEdit}
-                cancelEdit={cancelEdit}
-                saveEdit={saveEdit}
-                deleteClient={deleteClient}
+              <ProfilePage
+                name={profileName}
+                email={profileEmail}
+                currentPassword={profileCurrentPassword}
+                newPassword={profileNewPassword}
+                onNameChange={setProfileName}
+                onEmailChange={setProfileEmail}
+                onCurrentPasswordChange={setProfileCurrentPassword}
+                onNewPasswordChange={setProfileNewPassword}
+                onSubmit={saveMyProfile}
               />
             }
           />
@@ -858,6 +847,7 @@ function App() {
                 onCreateUser={createUser}
                 onUpdateRole={updateUserRole}
                 onToggleActive={toggleUserActive}
+                onResetPassword={resetUserPassword}
               />
             }
           />
