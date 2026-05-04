@@ -308,10 +308,12 @@ export function QuotesPage(props: Props) {
               <form id="quote-workspace-form" className="quote-workspace__form" onSubmit={(e) => void handleWorkspaceSubmit(e)}>
                 <div className="quote-panel" style={{ marginBottom: "16px" }}>
                   <h3>Dados do orcamento</h3>
+                  <p className="text-muted">Campos com * sao obrigatorios para salvar.</p>
                   <div className="quote-form-grid">
                     <label className="quote-form-field">
-                      N. orcamento
+                      N. orcamento *
                       <input
+                        required
                         value={editingMode ? props.editingQuoteNumber : props.quoteNumber}
                         onChange={(e) =>
                           editingMode
@@ -325,23 +327,18 @@ export function QuotesPage(props: Props) {
                       <input type="text" value={emissionDateStr} readOnly disabled className="input-readonly" />
                     </label>
                     <label className="quote-form-field">
-                      Cliente
-                      <select
+                      Cliente *
+                      <input
+                        required
                         value={props.quoteClientId}
                         onChange={(e) => props.onQuoteClientIdChange(e.target.value)}
-                        disabled={editingMode}
-                      >
-                        <option value="">Selecione</option>
-                        {props.clients.map((client) => (
-                          <option key={client.id} value={client.id}>
-                            {client.name}
-                          </option>
-                        ))}
-                      </select>
+                        placeholder="Digite o nome do cliente/contratante"
+                      />
                     </label>
                     <label className="quote-form-field">
-                      Local de entrega
+                      Local de entrega *
                       <input
+                        required
                         value={editingMode ? props.editingQuoteDeliveryLocation : props.quoteDeliveryLocation}
                         onChange={(e) =>
                           editingMode
@@ -351,8 +348,9 @@ export function QuotesPage(props: Props) {
                       />
                     </label>
                     <label className="quote-form-field">
-                      Forma de pagamento
+                      Forma de pagamento *
                       <input
+                        required
                         value={editingMode ? props.editingQuotePaymentMethod : props.quotePaymentMethod}
                         onChange={(e) =>
                           editingMode
@@ -399,8 +397,9 @@ export function QuotesPage(props: Props) {
                       </label>
                     )}
                     <label className="quote-form-field quote-form-field--full">
-                      Observacoes (opcional)
+                      Observacoes *
                       <textarea
+                        required
                         rows={3}
                         value={editingMode ? props.editingQuoteOrderNotes : props.quoteOrderNotes}
                         onChange={(e) =>
