@@ -1,4 +1,4 @@
-import { AttachmentType, QuoteStatus, UserRole, type QuoteAttachment } from "@prisma/client";
+import { AttachmentType, Prisma, QuoteStatus, UserRole, type QuoteAttachment } from "@prisma/client";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "crypto";
 import { createReadStream } from "fs";
@@ -32,16 +32,17 @@ function quoteAttachmentToJson(row: QuoteAttachment) {
 }
 
 const createQuoteSchema = z.object({
-  quoteNumber: z.string().min(3),
-  clientId: z.string().uuid(),
+  quoteNumber: z.string().trim().min(3),
+  clientId: z.string().uuid().optional(),
+  clientName: z.string().trim().min(1).optional(),
   sellerUserId: z.string().uuid().optional(),
-  deliveryLocation: z.string().optional(),
-  paymentMethod: z.string().optional(),
-  orderNotes: z.string().optional(),
+  deliveryLocation: z.string().trim().min(1, "Local de entrega e obrigatorio."),
+  paymentMethod: z.string().trim().min(1, "Forma de pagamento e obrigatoria."),
+  orderNotes: z.string().trim().min(1, "Observacoes sao obrigatorias."),
   deliveryDeadline: z.string().datetime().optional(),
 });
 
-const updateQuoteSchema = createQuoteSchema.partial().omit({ clientId: true });
+const updateQuoteSchema = createQuoteSchema.partial();
 
 const statusChangeSchema = z.object({
   status: z.nativeEnum(QuoteStatus),
@@ -64,6 +65,18 @@ function isImageOrPdfMime(mime: string): boolean {
   return m.startsWith("image/") || m === "application/pdf";
 }
 
+function isUniqueQuoteNumberError(error: unknown): boolean {
+  const targets =
+    error instanceof Prisma.PrismaClientKnownRequestError && Array.isArray(error.meta?.target)
+      ? error.meta.target
+      : [];
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002" &&
+    (targets.includes("quote_number") || targets.includes("quoteNumber"))
+  );
+}
+
 async function ensureAnalysisRequirements(
   quoteId: string,
   app: FastifyInstance,
@@ -78,10 +91,11 @@ async function ensureAnalysisRequirements(
     !quote.quoteNumber?.trim() ||
     !quote.clientId ||
     !quote.deliveryLocation?.trim() ||
-    !quote.paymentMethod?.trim()
+    !quote.paymentMethod?.trim() ||
+    !quote.orderNotes?.trim()
   ) {
     throw app.httpErrors.badRequest(
-      "Preencha numero do orcamento, cliente, local de entrega e forma de pagamento.",
+      "Preencha numero do orcamento, cliente, local de entrega, forma de pagamento e observacoes.",
     );
   }
 
@@ -116,6 +130,37 @@ async function ensureAnalysisRequirements(
       );
     }
   }
+}
+
+async function resolveClientIdForQuoteInput(input: {
+  app: FastifyInstance;
+  sellerUserId: string;
+  clientId?: string;
+  clientName?: string;
+}): Promise<string> {
+  const { app, sellerUserId, clientId, clientName } = input;
+  if (clientId) {
+    const existing = await prisma.client.findUnique({ where: { id: clientId } });
+    if (!existing) throw app.httpErrors.badRequest("Cliente informado nao existe.");
+    return existing.id;
+  }
+  const name = clientName?.trim();
+  if (!name) {
+    throw app.httpErrors.badRequest("Preencha o nome do cliente.");
+  }
+  const existingByName = await prisma.client.findFirst({
+    where: { name, ownerUserId: sellerUserId, active: true },
+  });
+  if (existingByName) return existingByName.id;
+  const created = await prisma.client.create({
+    data: {
+      id: randomUUID(),
+      name,
+      ownerUserId: sellerUserId,
+      active: true,
+    },
+  });
+  return created.id;
 }
 
 /** Upload multipart canónico (rota curta). Alias: POST /:id/attachments/upload */
@@ -317,23 +362,38 @@ export async function quoteRoutes(app: FastifyInstance) {
       );
     }
 
-    const quote = await prisma.quote.create({
-      data: {
-        quoteNumber: body.quoteNumber,
-        clientId: body.clientId,
-        sellerUserId,
-        createdBy: user.sub,
-        deliveryLocation: body.deliveryLocation ?? null,
-        paymentMethod: body.paymentMethod ?? null,
-        orderNotes: body.orderNotes ?? null,
-        deliveryDeadline:
-          user.role === UserRole.REPRESENTANTE
-            ? null
-            : body.deliveryDeadline
-              ? new Date(body.deliveryDeadline)
-              : null,
-      },
+    const resolvedClientId = await resolveClientIdForQuoteInput({
+      app,
+      sellerUserId,
+      clientId: body.clientId,
+      clientName: body.clientName,
     });
+
+    let quote;
+    try {
+      quote = await prisma.quote.create({
+        data: {
+          quoteNumber: body.quoteNumber.trim(),
+          clientId: resolvedClientId,
+          sellerUserId,
+          createdBy: user.sub,
+          deliveryLocation: body.deliveryLocation.trim(),
+          paymentMethod: body.paymentMethod.trim(),
+          orderNotes: body.orderNotes.trim(),
+          deliveryDeadline:
+            user.role === UserRole.REPRESENTANTE
+              ? null
+              : body.deliveryDeadline
+                ? new Date(body.deliveryDeadline)
+                : null,
+        },
+      });
+    } catch (error: unknown) {
+      if (isUniqueQuoteNumberError(error)) {
+        throw app.httpErrors.conflict("Ja existe um orcamento com este numero.");
+      }
+      throw error;
+    }
 
     await prisma.quoteStatusHistory.create({
       data: {
@@ -388,18 +448,49 @@ export async function quoteRoutes(app: FastifyInstance) {
     }
 
     const data: Record<string, unknown> = {};
-    if (body.quoteNumber !== undefined) data.quoteNumber = body.quoteNumber;
-    if (body.deliveryLocation !== undefined) data.deliveryLocation = body.deliveryLocation;
-    if (body.paymentMethod !== undefined) data.paymentMethod = body.paymentMethod;
-    if (body.orderNotes !== undefined) data.orderNotes = body.orderNotes;
+    if (body.quoteNumber !== undefined) {
+      const trimmed = body.quoteNumber.trim();
+      if (!trimmed) throw app.httpErrors.badRequest("Numero do orcamento e obrigatorio.");
+      data.quoteNumber = trimmed;
+    }
+    if (body.deliveryLocation !== undefined) {
+      const trimmed = body.deliveryLocation.trim();
+      if (!trimmed) throw app.httpErrors.badRequest("Local de entrega e obrigatorio.");
+      data.deliveryLocation = trimmed;
+    }
+    if (body.paymentMethod !== undefined) {
+      const trimmed = body.paymentMethod.trim();
+      if (!trimmed) throw app.httpErrors.badRequest("Forma de pagamento e obrigatoria.");
+      data.paymentMethod = trimmed;
+    }
+    if (body.orderNotes !== undefined) {
+      const trimmed = body.orderNotes.trim();
+      if (!trimmed) throw app.httpErrors.badRequest("Observacoes sao obrigatorias.");
+      data.orderNotes = trimmed;
+    }
+    if (body.clientId !== undefined || body.clientName !== undefined) {
+      data.clientId = await resolveClientIdForQuoteInput({
+        app,
+        sellerUserId: current.sellerUserId,
+        clientId: body.clientId,
+        clientName: body.clientName,
+      });
+    }
     if (user.role !== UserRole.REPRESENTANTE && body.deliveryDeadline !== undefined) {
       data.deliveryDeadline = body.deliveryDeadline ? new Date(body.deliveryDeadline) : null;
     }
 
-    return prisma.quote.update({
-      where: { id: params.id },
-      data,
-    });
+    try {
+      return await prisma.quote.update({
+        where: { id: params.id },
+        data,
+      });
+    } catch (error: unknown) {
+      if (isUniqueQuoteNumberError(error)) {
+        throw app.httpErrors.conflict("Ja existe um orcamento com este numero.");
+      }
+      throw error;
+    }
   });
 
   app.delete("/:id", { preHandler: [app.authenticate] }, async (request, reply) => {
