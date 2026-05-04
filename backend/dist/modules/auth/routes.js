@@ -8,6 +8,7 @@ const client_1 = require("@prisma/client");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const zod_1 = require("zod");
 const prisma_1 = require("../../lib/prisma");
+const permissions_1 = require("../../lib/permissions");
 const loginSchema = zod_1.z.object({
     email: zod_1.z.string().email(),
     password: zod_1.z.string().min(6),
@@ -42,6 +43,8 @@ async function authRoutes(app) {
                 name: user.name,
                 email: user.email,
                 role: user.role,
+                menuPermissions: user.menuPermissions,
+                uiPermissions: user.uiPermissions,
             },
         };
     });
@@ -62,6 +65,8 @@ async function authRoutes(app) {
                 email: body.email,
                 passwordHash,
                 role: client_1.UserRole.MASTER,
+                menuPermissions: permissions_1.ALL_MENU_PERMISSIONS,
+                uiPermissions: permissions_1.ALL_UI_PERMISSIONS,
             },
             select: { id: true, name: true, email: true, role: true, createdAt: true },
         });
