@@ -3,6 +3,7 @@ import { UserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../../lib/prisma";
+import { ALL_MENU_PERMISSIONS, ALL_UI_PERMISSIONS } from "../../lib/permissions";
 
 const loginSchema = z.object({
   email: z.string().email(),
@@ -45,6 +46,8 @@ export async function authRoutes(app: FastifyInstance) {
         name: user.name,
         email: user.email,
         role: user.role,
+        menuPermissions: user.menuPermissions,
+        uiPermissions: user.uiPermissions,
       },
     };
   });
@@ -69,6 +72,8 @@ export async function authRoutes(app: FastifyInstance) {
         email: body.email,
         passwordHash,
         role: UserRole.MASTER,
+        menuPermissions: ALL_MENU_PERMISSIONS,
+        uiPermissions: ALL_UI_PERMISSIONS,
       },
       select: { id: true, name: true, email: true, role: true, createdAt: true },
     });
