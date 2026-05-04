@@ -1,9 +1,59 @@
+export type MenuPermission =
+  | "DASHBOARD"
+  | "ORCAMENTOS"
+  | "USUARIOS"
+  | "PERMISSOES"
+  | "PERFIL";
+
+export const MENU_PERMISSION_OPTIONS: { key: MenuPermission; label: string }[] = [
+  { key: "DASHBOARD", label: "Dashboard" },
+  { key: "ORCAMENTOS", label: "Orcamentos" },
+  { key: "USUARIOS", label: "Usuarios" },
+  { key: "PERMISSOES", label: "Permissoes" },
+  { key: "PERFIL", label: "Perfil" },
+];
+
+export type UiPermission =
+  | "DASHBOARD_VIEW"
+  | "ORCAMENTOS_FILTER_CREATED_AT"
+  | "ORCAMENTOS_FILTER_SELLER"
+  | "ORCAMENTOS_FILTER_CLIENT"
+  | "ORCAMENTOS_FILTER_DELIVERY_DEADLINE"
+  | "ORCAMENTOS_FILTER_STATUS"
+  | "ORCAMENTOS_LIST_VIEW"
+  | "ORCAMENTOS_ACTION_EDIT"
+  | "ORCAMENTOS_ACTION_SEND_ANALYSIS"
+  | "ORCAMENTOS_ACTION_CHANGE_STATUS"
+  | "ORCAMENTOS_ACTION_DELETE";
+
+export const UI_PERMISSION_OPTIONS: { key: UiPermission; label: string }[] = [
+  { key: "DASHBOARD_VIEW", label: "Dashboard: visualizar painel" },
+  { key: "ORCAMENTOS_FILTER_CREATED_AT", label: "Orcamentos: filtro data de criacao" },
+  { key: "ORCAMENTOS_FILTER_SELLER", label: "Orcamentos: filtro representante" },
+  { key: "ORCAMENTOS_FILTER_CLIENT", label: "Orcamentos: filtro cliente" },
+  { key: "ORCAMENTOS_FILTER_DELIVERY_DEADLINE", label: "Orcamentos: filtro prazo de entrega" },
+  { key: "ORCAMENTOS_FILTER_STATUS", label: "Orcamentos: filtro status" },
+  { key: "ORCAMENTOS_LIST_VIEW", label: "Orcamentos: visualizar lista" },
+  { key: "ORCAMENTOS_ACTION_EDIT", label: "Orcamentos: editar" },
+  { key: "ORCAMENTOS_ACTION_SEND_ANALYSIS", label: "Orcamentos: enviar para analise" },
+  { key: "ORCAMENTOS_ACTION_CHANGE_STATUS", label: "Orcamentos: alterar status (gestao)" },
+  { key: "ORCAMENTOS_ACTION_DELETE", label: "Orcamentos: excluir" },
+];
+
 export type UserInfo = {
   id: string;
   name: string;
   email: string;
   role: "MASTER" | "GESTOR" | "REPRESENTANTE";
+  menuPermissions?: MenuPermission[];
+  uiPermissions?: UiPermission[];
   active?: boolean;
+};
+
+export type SellerOption = {
+  id: string;
+  name: string;
+  email?: string;
 };
 
 export type Client = {
