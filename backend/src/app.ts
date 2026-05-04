@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import jwt from "@fastify/jwt";
 import multipart from "@fastify/multipart";
 import sensible from "@fastify/sensible";
+import { MenuPermission } from "@prisma/client";
 import { env } from "./config/env";
 import { authPlugin } from "./plugins/auth";
 import { systemRoutes } from "./modules/system/routes";
@@ -78,13 +79,13 @@ export async function buildApp() {
    * Alias na raiz (sem prefixo /quotes/.../): alguns reverse proxies ou regras antigas
    * devolvem 404 em paths profundos; este endpoint repete o mesmo upload.
    */
-  app.get("/quote-upload/:id", { preHandler: [app.authenticate] }, async () => ({
+  app.get("/quote-upload/:id", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async () => ({
     ok: true,
     usePost: "multipart com attachmentType + file",
     twin: "POST /quotes/:id/upload",
   }));
 
-  app.post("/quote-upload/:id", { preHandler: [app.authenticate] }, async (request, reply) => {
+  app.post("/quote-upload/:id", { preHandler: [app.authorizeMenuPermission(MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
     await postQuoteMultipartUpload(app, request, reply);
   });
 
