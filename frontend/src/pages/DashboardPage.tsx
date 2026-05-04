@@ -148,16 +148,13 @@ export function DashboardPage({ token, user }: Props) {
           <h1 className="dash-title">Olá, {user.name}</h1>
           <p className="dash-subtitle">
             {isGestorOuMaster
-              ? "Visão geral da operação — orçamentos, clientes e fila de análise."
-              : "Resumo dos seus clientes e orçamentos."}
+              ? "Visão geral da operação — orçamentos e fila de análise."
+              : "Resumo dos seus orçamentos."}
           </p>
         </div>
         <div className="dash-header-actions">
           <Link to="/orcamentos" className="dash-link-cta">
             Orçamentos →
-          </Link>
-          <Link to="/clientes" className="dash-link-cta dash-link-cta--secondary">
-            Clientes →
           </Link>
         </div>
       </header>
