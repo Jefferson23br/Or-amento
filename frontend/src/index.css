@@ -44,6 +44,44 @@ body {
   gap: 8px;
 }
 
+.sidebar-group {
+  display: grid;
+  gap: 6px;
+}
+
+.sidebar-group__toggle {
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #c7d2fe;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+}
+
+.sidebar-group__toggle:hover {
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.sidebar-group__toggle.is-open {
+  background: rgba(59, 130, 246, 0.24);
+  color: #fff;
+}
+
+.sidebar-submenu {
+  display: grid;
+  gap: 6px;
+  padding-left: 10px;
+}
+
+.sidebar-submenu a {
+  font-size: 13px;
+  padding: 7px 10px;
+}
+
 .sidebar a {
   color: #c7d2fe;
   text-decoration: none;
@@ -207,6 +245,113 @@ button.ghost:disabled {
 
 .list li:first-child {
   border-top: none;
+}
+
+.permissions-page__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 16px;
+}
+
+.permissions-page__badge {
+  padding: 6px 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #1e40af;
+  font-weight: 700;
+}
+
+.permissions-user-list {
+  display: grid;
+  gap: 14px;
+}
+
+.permissions-user-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.permissions-user-card__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.permissions-user-card__head h3 {
+  margin: 0;
+  font-size: 16px;
+  color: #0f172a;
+}
+
+.permissions-user-card__head p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.permissions-user-card__role {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.permissions-user-card__master-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1e3a8a;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.permissions-group {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 10px;
+}
+
+.permissions-group h4 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.permissions-check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px 12px;
+}
+
+.permission-check {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: row;
+  gap: 8px;
+  font-size: 13px;
+  color: #1f2937;
+  line-height: 1.35;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.permission-check input[type="checkbox"] {
+  margin-top: 2px;
 }
 
 .message {
