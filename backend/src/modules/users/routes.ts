@@ -19,7 +19,82 @@ const updateActiveSchema = z.object({
   active: z.boolean(),
 });
 
+const updateUserPasswordSchema = z.object({
+  password: z.string().min(6),
+});
+
+const updateMyProfileSchema = z
+  .object({
+    name: z.string().min(3).optional(),
+    email: z.string().email().optional(),
+    currentPassword: z.string().min(6).optional(),
+    newPassword: z.string().min(6).optional(),
+  })
+  .refine(
+    (data) =>
+      !data.newPassword || (!!data.currentPassword && data.currentPassword.length >= 6),
+    {
+      message: "Informe a senha atual para definir uma nova senha.",
+      path: ["currentPassword"],
+    },
+  );
+
 export async function userRoutes(app: FastifyInstance) {
+  app.put("/me", { preHandler: [app.authenticate] }, async (request) => {
+    const body = updateMyProfileSchema.parse(request.body);
+    const actor = request.authUser!;
+
+    const current = await prisma.user.findUnique({ where: { id: actor.sub } });
+    if (!current) {
+      throw app.httpErrors.notFound("Usuario nao encontrado.");
+    }
+
+    if (body.email && body.email !== current.email) {
+      const emailExists = await prisma.user.findUnique({ where: { email: body.email } });
+      if (emailExists) {
+        throw app.httpErrors.conflict("E-mail ja cadastrado.");
+      }
+    }
+
+    if (body.newPassword) {
+      const ok = body.currentPassword
+        ? await bcrypt.compare(body.currentPassword, current.passwordHash)
+        : false;
+      if (!ok) {
+        throw app.httpErrors.badRequest("Senha atual invalida.");
+      }
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: actor.sub },
+      data: {
+        ...(body.name ? { name: body.name } : {}),
+        ...(body.email ? { email: body.email } : {}),
+        ...(body.newPassword ? { passwordHash: await bcrypt.hash(body.newPassword, 10) } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        active: true,
+        createdAt: true,
+      },
+    });
+
+    await prisma.systemLog.create({
+      data: {
+        eventType: "USER_PROFILE_UPDATED",
+        entity: "user",
+        entityId: updated.id,
+        description: `Perfil atualizado pelo proprio usuario ${updated.email}`,
+        actorUserId: actor.sub,
+      },
+    });
+
+    return updated;
+  });
+
   app.get(
     "/",
     { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
@@ -165,6 +240,39 @@ export async function userRoutes(app: FastifyInstance) {
       });
 
       return updated;
+    },
+  );
+
+  app.put(
+    "/:id/password",
+    { preHandler: [app.authorizeRoles([UserRole.MASTER])] },
+    async (request) => {
+      const params = z.object({ id: z.string().uuid() }).parse(request.params);
+      const body = updateUserPasswordSchema.parse(request.body);
+      const actor = request.authUser!;
+
+      const current = await prisma.user.findUnique({ where: { id: params.id } });
+      if (!current) {
+        throw app.httpErrors.notFound("Usuario nao encontrado.");
+      }
+
+      const passwordHash = await bcrypt.hash(body.password, 10);
+      await prisma.user.update({
+        where: { id: params.id },
+        data: { passwordHash },
+      });
+
+      await prisma.systemLog.create({
+        data: {
+          eventType: "USER_PASSWORD_RESET",
+          entity: "user",
+          entityId: params.id,
+          description: `Senha redefinida pelo Master para ${current.email}`,
+          actorUserId: actor.sub,
+        },
+      });
+
+      return { ok: true };
     },
   );
 }
