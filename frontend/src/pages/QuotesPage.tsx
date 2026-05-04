@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { QuoteViewerModal } from "../components/QuoteViewerModal";
-import type { AttachmentType, Client, Quote, QuoteAttachment, UserInfo } from "../types";
+import type { AttachmentType, Client, Quote, QuoteAttachment, SellerOption, UserInfo } from "../types";
 import {
   ATTACHMENT_INPUT_ACCEPT,
   ATTACHMENT_SLOTS,
@@ -51,6 +51,7 @@ type Props = {
   filterCreatedFrom: string;
   filterCreatedTo: string;
   filterSeller: string;
+  sellerOptions: SellerOption[];
   filterClientId: string;
   filterDeliveryFrom: string;
   filterDeliveryTo: string;
@@ -70,6 +71,16 @@ type Props = {
   onRemoveDraftFile: (type: AttachmentType, index: number) => void;
   onUploadAttachment: (type: AttachmentType, file: File, silentSuccess?: boolean) => Promise<boolean>;
   onDeleteServerAttachment: (quoteId: string, attachmentId: string) => Promise<void>;
+  canFilterCreatedAt: boolean;
+  canFilterSeller: boolean;
+  canFilterClient: boolean;
+  canFilterDelivery: boolean;
+  canFilterStatus: boolean;
+  canListView: boolean;
+  canActionEdit: boolean;
+  canActionSendAnalysis: boolean;
+  canActionChangeStatus: boolean;
+  canActionDelete: boolean;
 };
 
 function formatDateBR(iso?: string): string {
@@ -201,63 +212,84 @@ export function QuotesPage(props: Props) {
         <p className="card__eyebrow">Orcamentos</p>
         <h2>Filtros</h2>
         <div className="grid">
-          <label>
-            Data criacao inicio
-            <input
-              type="date"
-              value={props.filterCreatedFrom}
-              onChange={(e) => props.onFilterCreatedFromChange(e.target.value)}
-            />
-          </label>
-          <label>
-            Data criacao fim
-            <input
-              type="date"
-              value={props.filterCreatedTo}
-              onChange={(e) => props.onFilterCreatedToChange(e.target.value)}
-            />
-          </label>
-          <label>
-            Representante / vendedor (ID)
-            <input value={props.filterSeller} onChange={(e) => props.onFilterSellerChange(e.target.value)} />
-          </label>
-          <label>
-            Cliente
-            <select value={props.filterClientId} onChange={(e) => props.onFilterClientIdChange(e.target.value)}>
-              <option value="">Todos</option>
-              {props.clients.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Prazo entrega inicio
-            <input
-              type="date"
-              value={props.filterDeliveryFrom}
-              onChange={(e) => props.onFilterDeliveryFromChange(e.target.value)}
-            />
-          </label>
-          <label>
-            Prazo entrega fim
-            <input
-              type="date"
-              value={props.filterDeliveryTo}
-              onChange={(e) => props.onFilterDeliveryToChange(e.target.value)}
-            />
-          </label>
-          <label>
-            Status
-            <select value={props.filterStatus} onChange={(e) => props.onFilterStatusChange(e.target.value)}>
-              <option value="">Todos</option>
-              <option value="INICIADO">Iniciado</option>
-              <option value="ENVIADO_ANALISE">Enviado para analise</option>
-              <option value="RECUSADO">Reprovado</option>
-              <option value="APROVADO">Aprovado</option>
-            </select>
-          </label>
+          {props.canFilterCreatedAt ? (
+            <>
+              <label>
+                Data criacao inicio
+                <input
+                  type="date"
+                  value={props.filterCreatedFrom}
+                  onChange={(e) => props.onFilterCreatedFromChange(e.target.value)}
+                />
+              </label>
+              <label>
+                Data criacao fim
+                <input
+                  type="date"
+                  value={props.filterCreatedTo}
+                  onChange={(e) => props.onFilterCreatedToChange(e.target.value)}
+                />
+              </label>
+            </>
+          ) : null}
+          {props.canFilterSeller ? (
+            <label>
+              Representante / vendedor
+              <select value={props.filterSeller} onChange={(e) => props.onFilterSellerChange(e.target.value)}>
+                <option value="">Todos</option>
+                {props.sellerOptions.map((seller) => (
+                  <option key={seller.id} value={seller.id}>
+                    {seller.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {props.canFilterClient ? (
+            <label>
+              Cliente
+              <select value={props.filterClientId} onChange={(e) => props.onFilterClientIdChange(e.target.value)}>
+                <option value="">Todos</option>
+                {props.clients.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {props.canFilterDelivery ? (
+            <>
+              <label>
+                Prazo entrega inicio
+                <input
+                  type="date"
+                  value={props.filterDeliveryFrom}
+                  onChange={(e) => props.onFilterDeliveryFromChange(e.target.value)}
+                />
+              </label>
+              <label>
+                Prazo entrega fim
+                <input
+                  type="date"
+                  value={props.filterDeliveryTo}
+                  onChange={(e) => props.onFilterDeliveryToChange(e.target.value)}
+                />
+              </label>
+            </>
+          ) : null}
+          {props.canFilterStatus ? (
+            <label>
+              Status
+              <select value={props.filterStatus} onChange={(e) => props.onFilterStatusChange(e.target.value)}>
+                <option value="">Todos</option>
+                <option value="INICIADO">Iniciado</option>
+                <option value="ENVIADO_ANALISE">Enviado para analise</option>
+                <option value="RECUSADO">Reprovado</option>
+                <option value="APROVADO">Aprovado</option>
+              </select>
+            </label>
+          ) : null}
         </div>
         <div className="filters-toolbar">
           <button type="button" onClick={() => void props.onApplyFilters()}>
@@ -593,11 +625,12 @@ export function QuotesPage(props: Props) {
         </section>
       ) : null}
 
-      <section className="card card--soft">
-        <p className="card__eyebrow">Lista</p>
-        <h2>Orcamentos ({props.quotes.length})</h2>
-        <div style={{ overflowX: "auto" }}>
-          <table className="quote-table">
+      {!workspaceOpen && props.canListView ? (
+        <section className="card card--soft">
+          <p className="card__eyebrow">Lista</p>
+          <h2>Orcamentos ({props.quotes.length})</h2>
+          <div style={{ overflowX: "auto" }}>
+            <table className="quote-table">
             <thead>
               <tr>
                 <th>N.</th>
@@ -649,9 +682,11 @@ export function QuotesPage(props: Props) {
                         <button
                           type="button"
                           onClick={() => props.onBeginEditQuote(quote)}
-                          disabled={editBlocked}
+                          disabled={editBlocked || !props.canActionEdit}
                           title={
-                            editBlocked
+                            !props.canActionEdit
+                              ? "Sem permissao para editar."
+                              : editBlocked
                               ? quote.status === "ENVIADO_ANALISE"
                                 ? "Em analise — aguarde ou aguarde reprovacao para editar."
                                 : "Aprovado — representante nao edita."
@@ -662,9 +697,11 @@ export function QuotesPage(props: Props) {
                         </button>
                         <button
                           type="button"
-                          disabled={!sendOk}
+                          disabled={!sendOk || !props.canActionSendAnalysis}
                           title={
-                            !sendOk
+                            !props.canActionSendAnalysis
+                              ? "Sem permissao para enviar para analise."
+                              : !sendOk
                               ? "Ja enviado ou aprovado."
                               : "Exige campos e anexos obrigatorios (Gestor/Master: prazo de entrega)."
                           }
@@ -672,7 +709,7 @@ export function QuotesPage(props: Props) {
                         >
                           Enviar analise
                         </button>
-                        {isGestorOuMaster ? (
+                        {isGestorOuMaster && props.canActionChangeStatus ? (
                           <select
                             aria-label="Alterar status da analise"
                             onChange={(e) => {
@@ -701,7 +738,7 @@ export function QuotesPage(props: Props) {
                             )}
                           </select>
                         ) : null}
-                        {isGestorOuMaster ? (
+                        {isGestorOuMaster && props.canActionDelete ? (
                           <button className="danger" type="button" onClick={() => void props.onDeleteQuote(quote)}>
                             Excluir
                           </button>
@@ -712,9 +749,17 @@ export function QuotesPage(props: Props) {
                 );
               })}
             </tbody>
-          </table>
-        </div>
-      </section>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
+      {!workspaceOpen && !props.canListView ? (
+        <section className="card">
+          <h2>Lista de orcamentos</h2>
+          <p>Este usuario nao possui permissao para visualizar a listagem.</p>
+        </section>
+      ) : null}
 
       {viewerQuote ? (
         <QuoteViewerModal
