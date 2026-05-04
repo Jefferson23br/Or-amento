@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const client_1 = require("@prisma/client");
 const prisma_1 = require("../lib/prisma");
+const permissions_1 = require("../lib/permissions");
 async function run() {
     const email = process.env.SEED_MASTER_EMAIL;
     const password = process.env.SEED_MASTER_PASSWORD;
@@ -26,6 +27,8 @@ async function run() {
             passwordHash,
             role: client_1.UserRole.MASTER,
             active: true,
+            menuPermissions: permissions_1.ALL_MENU_PERMISSIONS,
+            uiPermissions: permissions_1.ALL_UI_PERMISSIONS,
         },
     });
     console.log("Usuario master criado com sucesso.");
