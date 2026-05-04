@@ -24,6 +24,25 @@
 
 ---
 
+## 2026-05-04
+
+- Autor/maquina: Cursor (ajustes funcionais e UX)
+- Tipo: feat, fix, docs
+- Impacto: backend, frontend, deploy, continuidade
+- Mudancas:
+  - Orcamentos: campo de cliente passou a fluxo de texto livre (`clientName`) no frontend; remocao da aba/menu de cadastro manual de clientes.
+  - Backend de orcamentos: suporte a `clientName` com criacao/associacao automatica de cliente em segundo plano para manter compatibilidade com modelo atual.
+  - Validacoes de salvamento: obrigatorios em criar/editar orcamento para numero, cliente/contratante, local de entrega, forma de pagamento e observacoes.
+  - Erro amigavel para numero de orcamento duplicado (`quoteNumber` unico): retorno de conflito em vez de erro interno generico.
+  - Usuarios: Master agora pode redefinir senha de qualquer usuario (`PUT /users/:id/password`).
+  - Perfil: criada aba/tela de perfil para o proprio usuario atualizar nome, e-mail e senha (`PUT /users/me`).
+  - CORS producao: alinhamento para `https://app.example.com` via `FRONTEND_URL` e `CORS_ORIGINS`.
+- Proximo passo:
+  - Publicar backend e frontend atualizados em producao e validar login, criar/editar orcamento e atualizacao de perfil.
+  - Opcional: implementar flag de primeiro acesso para forcar troca de senha inicial.
+
+---
+
 ## 2026-04-30
 
 - Autor/maquina: Cursor (computador principal)
