@@ -13,7 +13,7 @@ const createClientSchema = zod_1.z.object({
 });
 const updateClientSchema = createClientSchema.partial();
 async function clientRoutes(app) {
-    app.get("/", { preHandler: [app.authenticate] }, async (request) => {
+    app.get("/", { preHandler: [app.authorizeMenuPermission(client_1.MenuPermission.ORCAMENTOS)] }, async (request) => {
         const user = request.authUser;
         const search = zod_1.z
             .object({ search: zod_1.z.string().optional() })
@@ -33,7 +33,7 @@ async function clientRoutes(app) {
             orderBy: { createdAt: "desc" },
         });
     });
-    app.post("/", { preHandler: [app.authenticate] }, async (request, reply) => {
+    app.post("/", { preHandler: [app.authorizeMenuPermission(client_1.MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
         const body = createClientSchema.parse(request.body);
         const user = request.authUser;
         const client = await prisma_1.prisma.client.create({
@@ -53,7 +53,7 @@ async function clientRoutes(app) {
         });
         return reply.code(201).send(client);
     });
-    app.put("/:id", { preHandler: [app.authenticate] }, async (request) => {
+    app.put("/:id", { preHandler: [app.authorizeMenuPermission(client_1.MenuPermission.ORCAMENTOS)] }, async (request) => {
         const params = zod_1.z.object({ id: zod_1.z.string().uuid() }).parse(request.params);
         const body = updateClientSchema.parse(request.body);
         const user = request.authUser;
@@ -81,15 +81,15 @@ async function clientRoutes(app) {
         });
         return updated;
     });
-    app.delete("/:id", { preHandler: [app.authenticate] }, async (request, reply) => {
+    app.delete("/:id", { preHandler: [app.authorizeMenuPermission(client_1.MenuPermission.ORCAMENTOS)] }, async (request, reply) => {
         const params = zod_1.z.object({ id: zod_1.z.string().uuid() }).parse(request.params);
         const user = request.authUser;
         const current = await prisma_1.prisma.client.findUnique({ where: { id: params.id } });
         if (!current || !current.active) {
             throw app.httpErrors.notFound("Cliente nao encontrado.");
         }
-        if (user.role === client_1.UserRole.REPRESENTANTE && current.ownerUserId !== user.sub) {
-            throw app.httpErrors.forbidden("Sem permissao para excluir este cliente.");
+        if (user.role !== client_1.UserRole.GESTOR && user.role !== client_1.UserRole.MASTER) {
+            throw app.httpErrors.forbidden("Apenas Gestor ou Master podem excluir clientes.");
         }
         const deleted = await prisma_1.prisma.client.update({
             where: { id: params.id },
