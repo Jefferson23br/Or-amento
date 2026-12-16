@@ -49,7 +49,7 @@ function hasArteAndOrcamentoAprovadoAnexos(list: QuoteAttachment[]): boolean {
 function App() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [email, setEmail] = useState("jeffersonlima@jeffersonlima.net.br");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [token, setToken] = useState(localStorage.getItem(TOKEN_KEY) ?? "");
   const [user, setUser] = useState<UserInfo | null>(null);

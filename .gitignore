@@ -1,0 +1,12 @@
+# Variaveis de ambiente locais (nunca versionar)
+.env
+.env.*
+!.env.example
+
+# Dependencias e builds
+node_modules/
+
+# Backups e dumps de banco
+*.dump
+*.bak
+backups/

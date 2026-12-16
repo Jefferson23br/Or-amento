@@ -4,7 +4,7 @@ declare global {
   interface Window {
     /**
      * Sobrescreve VITE_API_URL sem rebuild: no `dist/index.html`, antes do script do app:
-     * `<script>window.__ORCAMENTO_API_URL__ = "https://api5.../";</script>`
+     * `<script>window.__ORCAMENTO_API_URL__ = "https://api.example.com/";</script>`
      */
     __ORCAMENTO_API_URL__?: string;
   }
@@ -18,7 +18,8 @@ declare global {
  * o computador do utilizador (upload falha). Use `window.__ORCAMENTO_API_URL__` ou rebuild com URL publica.
  */
 const viteEnvUrl = import.meta.env.VITE_API_URL;
-const DEFAULT_API = "https://api.example.com";
+// Sem VITE_API_URL nem override, usa a API local de desenvolvimento.
+const DEFAULT_API = "http://localhost:3001";
 
 function normalizeApiBase(url: string): string {
   return url.trim().replace(/\/$/, "");
@@ -102,7 +103,7 @@ export async function fetchQuoteAttachmentUpload(
   }
   return new Response(
     JSON.stringify({
-      message: `Nao foi possivel contactar a API em ${API_URL} (rede/CORS). Confira VITE_API_URL no build, CORS_ORIGINS/FRONTEND_URL no .env da API, Nginx client_max_body_size e Cloudflare (nuvem cinza no api5 para testar).`,
+      message: `Nao foi possivel contactar a API em ${API_URL} (rede/CORS). Confira VITE_API_URL no build, CORS_ORIGINS/FRONTEND_URL no .env da API, Nginx client_max_body_size e Cloudflare (nuvem cinza no subdominio da API para testar).`,
     }),
     { status: 502, headers: { "Content-Type": "application/json" } },
   );
